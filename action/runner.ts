@@ -100,6 +100,17 @@ export function fail(message: string): void {
   process.exitCode = 1;
 }
 
+/** Describes an error with its causes, which fetch uses for the actual
+ * network error. */
+export function describe(err: unknown): string {
+  if (!(err instanceof Error)) {
+    return String(err);
+  }
+  return err.cause === undefined
+    ? err.message
+    : `${err.message} (${describe(err.cause)})`;
+}
+
 /** Escapes a message for a workflow command. */
 function escape(message: string): string {
   return message

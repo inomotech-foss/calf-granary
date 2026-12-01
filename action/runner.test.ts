@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import {
   booleanInput,
+  describe,
   input,
   requiredInput,
   writeFileCommand,
@@ -35,4 +36,12 @@ test("file commands survive multi-line values", () => {
   assert.match(header ?? "", /^NIX_CONFIG<<granary_/);
   assert.deepEqual([first, second], ["a = 1", "b = 2"]);
   assert.equal(footer, delimiter);
+});
+
+test("errors are described with their causes", () => {
+  const socket = new Error("other side closed");
+  const err = new TypeError("terminated", { cause: socket });
+  assert.equal(describe(err), "terminated (other side closed)");
+  assert.equal(describe(new Error("plain")), "plain");
+  assert.equal(describe("text"), "text");
 });

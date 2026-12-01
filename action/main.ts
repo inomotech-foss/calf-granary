@@ -16,6 +16,7 @@ import {
 import { detach, output } from "./process.ts";
 import {
   booleanInput,
+  describe,
   exportVariable,
   fail,
   info,
@@ -38,7 +39,7 @@ async function obtainToken(server: string): Promise<Issued | undefined> {
     return issued;
   } catch (err) {
     warning(
-      `calf-granary: ${err instanceof Error ? err.message : String(err)}, ` +
+      `calf-granary: ${describe(err)}, ` +
         "reading the public caches without uploading",
     );
     return undefined;
@@ -196,5 +197,5 @@ function readIfExists(file: string): string {
 }
 
 main().catch((err: unknown) => {
-  fail(`calf-granary: ${err instanceof Error ? err.message : String(err)}`);
+  fail(`calf-granary: ${describe(err)}`);
 });
