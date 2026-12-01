@@ -10,8 +10,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import pinned from "./client.json" with { type: "json" };
+import { describe, info } from "./runner.ts";
 
 const releases =
   "https://codeberg.org/inomotech/calf-granary/releases/download";
@@ -77,11 +79,42 @@ export async function installClient(
   return program;
 }
 
-/** Fetches a URL into memory. */
-async function download(url: string): Promise<Uint8Array> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`downloading ${url} failed with ${response.status}`);
+/** How often to try a download, and the delay that grows after each try. */
+export interface Retry {
+  readonly attempts: number;
+  readonly delayMs: number;
+}
+
+/** An HTTP response that isn't a success. */
+class StatusError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`HTTP ${String(status)}`);
+    this.status = status;
   }
-  return new Uint8Array(await response.arrayBuffer());
+}
+
+/** Fetches a URL into memory, retrying network and server errors. */
+export async function download(
+  url: string,
+  { attempts, delayMs }: Retry = { attempts: 3, delayMs: 2000 },
+): Promise<Uint8Array> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new StatusError(response.status);
+      }
+      return new Uint8Array(await response.arrayBuffer());
+    } catch (err) {
+      const permanent = err instanceof StatusError && err.status < 500;
+      if (permanent || attempt >= attempts) {
+        const tries = attempt === 1 ? "" : ` after ${String(attempt)} tries`;
+        throw new Error(`downloading ${url} failed${tries}: ${describe(err)}`);
+      }
+      info(`downloading ${url} failed: ${describe(err)}, trying again`);
+      await sleep(delayMs * attempt);
+    }
+  }
 }
