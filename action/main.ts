@@ -74,7 +74,16 @@ async function obtainUploader(server: string): Promise<Uploader | undefined> {
   }
   const cacheDir =
     process.env["RUNNER_TOOL_CACHE"] || process.env["RUNNER_TEMP"] || "/tmp";
-  const installed = await installClient(target, cacheDir);
+  let installed: string;
+  try {
+    installed = await installClient(target, cacheDir);
+  } catch (err) {
+    warning(
+      `calf-granary: ${describe(err)}, ` +
+        "reading the public caches without uploading",
+    );
+    return undefined;
+  }
   saveState("client", installed);
   return { issued, client: installed };
 }
