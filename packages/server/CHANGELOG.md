@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-02
+
+### Other
+
+- update Ephemeris (#15)
+
 ## [0.2.1] - 2026-12-02
 
 ### Fixed
