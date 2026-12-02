@@ -1,5 +1,7 @@
 //! Reading content.
 
+use core::error::Error;
+use core::time::Duration;
 use std::io;
 use std::sync::Arc;
 
@@ -14,9 +16,21 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use object_store::path::Path;
 use object_store::{ObjectStore, ObjectStoreExt as _};
 use tokio::task::{self, JoinError};
+use tokio::time::sleep;
 use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{Content, zstd};
+
+/// How many chunks are fetched ahead of the one being sent. Chunks are small,
+/// so fetching one at a time leaves a large file bound by the round trip.
+const PREFETCH: usize = 8;
+
+/// How often reading a chunk is tried. A failure after the response started
+/// can only end it, so one failed read must not cost the whole file.
+const ATTEMPTS: u32 = 3;
+
+/// The wait before the second attempt, doubled for each further one.
+const RETRY_DELAY: Duration = Duration::from_millis(100);
 
 /// The largest chunk that is converted in memory. Larger ones, which only
 /// whole content has, are converted as a stream.
@@ -57,26 +71,17 @@ struct Part {
 impl Part {
     /// Streams the chunk in its encoding.
     ///
-    /// Chunks that are stored in the requested encoding are streamed as they
-    /// are. Small ones are converted whole, large ones as a stream.
+    /// Chunks up to [`MAX_BULK_SIZE`] are read whole, with retries, and
+    /// converted in memory. Larger ones, which only whole content has, are
+    /// streamed and converted as a stream.
     async fn open(self) -> Result<BoxStream<'static, Result<Bytes, ChunkError>>, ChunkError> {
-        let object = self.store.get(&self.key).await.map_err(ChunkError::Store)?;
-        if self.stored == self.encoding {
-            return Ok(object.into_stream().map_err(ChunkError::Store).boxed());
-        }
         if self.size > MAX_BULK_SIZE {
-            let reader = StreamReader::new(object.into_stream().map_err(io::Error::other));
-            let converted = match self.stored {
-                Encoding::Zstd => ReaderStream::new(ZstdDecoder::new(reader)).boxed(),
-                Encoding::Plain => ReaderStream::new(ZstdEncoder::with_quality(
-                    reader,
-                    Level::Precise(zstd::LEVEL),
-                ))
-                .boxed(),
-            };
-            return Ok(converted.map_err(ChunkError::Convert).boxed());
+            return self.stream().await;
         }
-        let stored = object.bytes().await.map_err(ChunkError::Store)?;
+        let stored = self.fetch().await.map_err(ChunkError::Store)?;
+        if self.stored == self.encoding {
+            return Ok(stream::once(async { Ok(stored) }).boxed());
+        }
         let converted = task::spawn_blocking(move || match self.stored {
             Encoding::Zstd => zstd::decompress(&stored, self.size),
             Encoding::Plain => zstd::compress(&stored),
@@ -85,6 +90,46 @@ impl Part {
         .map_err(ChunkError::Task)?
         .map_err(ChunkError::Convert)?;
         Ok(stream::once(async { Ok(Bytes::from(converted)) }).boxed())
+    }
+
+    /// Reads the stored chunk whole, up to [`ATTEMPTS`] times. A missing
+    /// object is not retried.
+    async fn fetch(&self) -> Result<Bytes, object_store::Error> {
+        let mut delay = RETRY_DELAY;
+        for _retry in 1..ATTEMPTS {
+            match self.fetch_once().await {
+                Err(err)
+                    if !matches!(err, object_store::Error::NotFound { path: _, source: _ }) =>
+                {
+                    tracing::warn!(error = &err as &dyn Error, key = %self.key, "retrying a chunk read");
+                    sleep(delay).await;
+                    delay = delay.saturating_mul(2);
+                }
+                result => return result,
+            }
+        }
+        self.fetch_once().await
+    }
+
+    async fn fetch_once(&self) -> Result<Bytes, object_store::Error> {
+        self.store.get(&self.key).await?.bytes().await
+    }
+
+    async fn stream(self) -> Result<BoxStream<'static, Result<Bytes, ChunkError>>, ChunkError> {
+        let object = self.store.get(&self.key).await.map_err(ChunkError::Store)?;
+        if self.stored == self.encoding {
+            return Ok(object.into_stream().map_err(ChunkError::Store).boxed());
+        }
+        let reader = StreamReader::new(object.into_stream().map_err(io::Error::other));
+        let converted = match self.stored {
+            Encoding::Zstd => ReaderStream::new(ZstdDecoder::new(reader)).boxed(),
+            Encoding::Plain => ReaderStream::new(ZstdEncoder::with_quality(
+                reader,
+                Level::Precise(zstd::LEVEL),
+            ))
+            .boxed(),
+        };
+        Ok(converted.map_err(ChunkError::Convert).boxed())
     }
 }
 
@@ -106,7 +151,8 @@ impl Content {
     /// Streams the content of a blob in the encoding.
     ///
     /// The chunk list is read up front, so the stream doesn't hold a
-    /// database connection.
+    /// database connection. A chunk that still fails after its retries ends
+    /// the stream, and is logged here since the response has already begun.
     pub(crate) async fn read<C>(
         &self,
         client: &C,
@@ -130,7 +176,18 @@ impl Content {
                 size: usize::try_from(chunk.size).map_err(|_overflow| ReadError::TooLarge)?,
             });
         }
-        Ok(stream::iter(parts).then(Part::open).try_flatten().boxed())
+        Ok(stream::iter(parts)
+            .map(Part::open)
+            .buffered(PREFETCH)
+            .try_flatten()
+            .inspect_err(move |err| {
+                tracing::error!(
+                    error = err as &dyn Error,
+                    blob_id,
+                    "failed to stream a blob"
+                );
+            })
+            .boxed())
     }
 }
 
