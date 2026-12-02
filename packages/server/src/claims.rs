@@ -47,7 +47,7 @@ impl Requirements {
         self.0.is_empty()
     }
 
-    /// Checks whether the claims meet every requirement.
+    /// Checks whether the claims match the required patterns.
     pub(crate) fn allow(&self, claims: &Map<String, Value>) -> bool {
         self.0.iter().all(|(name, patterns)| {
             let value = match claims.get(name) {

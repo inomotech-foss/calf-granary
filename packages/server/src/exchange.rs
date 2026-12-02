@@ -131,7 +131,7 @@ pub(crate) enum ExchangeError {
     /// The ID token can't be decoded.
     #[error("the ID token is malformed")]
     Malformed(#[source] JwtError),
-    /// No tier matches the ID token's claims.
+    /// The ID token's claims match none of the tiers.
     #[error("no tier matches {sub}")]
     NoTier {
         /// The subject of the ID token.

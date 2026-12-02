@@ -416,7 +416,7 @@ async fn accepts_nix_copy_uploads() {
     assert!(server.stop().await.success(), "serve stops cleanly");
 }
 
-/// Runs Nix with its state below `dir` and the given store.
+/// Runs Nix with its state below `dir` and `store` as the store.
 async fn run_nix(dir: &Path, store: &str, args: &[&str]) -> String {
     let output = Command::new(args.first().copied().unwrap_or("nix"))
         .args(args.get(1..).unwrap_or_default())

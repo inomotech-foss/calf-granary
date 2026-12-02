@@ -34,7 +34,7 @@ const MIN_IDLE: Duration = Duration::from_secs(1);
 /// The longest wait between checks for due tasks.
 const MAX_IDLE: Duration = Duration::from_mins(5);
 
-/// How often a task is tried before it fails for good.
+/// How often a task is tried before it fails permanently.
 const MAX_ATTEMPTS: i32 = 3;
 
 /// How long a failed task waits per attempt before it's tried again.

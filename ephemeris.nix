@@ -30,17 +30,18 @@ in
         calf-granary-client.targets = clientTargets;
         calf-granary-server.targets = [ "x86_64-unknown-linux-musl" ];
       };
-      cornucopia.calf-granary-server-db = {
-        migrations = "packages/server/migrations";
-        queries = "packages/server/queries";
-        destination = "packages/server-db";
-        description = "Generated Postgres bindings for the server queries";
-        keywords = [
-          "cache"
-          "ci"
-          "nix"
-          "yocto"
-        ];
+      cornucopia = {
+        settings = {
+          async = true;
+          sync = false;
+        };
+        schemas.server.migrations = [ { path = "packages/server/migrations"; } ];
+        clients.calf-granary-server-db = {
+          schema = "server";
+          queries = "packages/server/queries";
+          destination = "packages/server-db";
+          description = "Generated Postgres bindings for the server queries";
+        };
       };
     };
     typescript.enable = true;
@@ -50,9 +51,6 @@ in
     ];
     release = {
       enable = true;
-      units.calf-granary-client.tagPrefix = "client-v";
-      units.calf-granary-server.tagPrefix = "server-v";
-      units.calf-granary-server-db.tagPrefix = "server-db-v";
       artifacts.calf-granary-client = lib.listToAttrs (
         lib.concatMap (target: [
           {
@@ -77,43 +75,47 @@ in
           }
         ]) clientTargets
       );
-      units.calf-granary-action = {
-        tagPrefix = "action-v";
-        target.npm = {
-          manifest = "package.json";
-          publish = false;
-        };
-        source = [
-          "action"
-          "action.yaml"
-        ];
-        changelog = "action/CHANGELOG.md";
-        dependencies = [ "calf-granary-client" ];
-        pins.calf-granary-client = {
-          path = "action/client.json";
-          key = [ "version" ];
-          digests = lib.genAttrs clientTargets (target: {
+      units = {
+        calf-granary-client.tagPrefix = "client-v";
+        calf-granary-server.tagPrefix = "server-v";
+        calf-granary-action = {
+          tagPrefix = "action-v";
+          target.npm = {
+            manifest = "package.json";
+            publish = false;
+          };
+          source = [
+            "action"
+            "action.yaml"
+          ];
+          changelog = "action/CHANGELOG.md";
+          dependencies = [ "calf-granary-client" ];
+          pins.calf-granary-client = {
             path = "action/client.json";
-            key = [
-              "digests"
-              target
-            ];
-            algorithm = "sha256";
-          });
+            key = [ "version" ];
+            digests = lib.genAttrs clientTargets (target: {
+              path = "action/client.json";
+              key = [
+                "digests"
+                target
+              ];
+              algorithm = "sha256";
+            });
+          };
         };
-      };
-      units.calf-granary-chart = {
-        tagPrefix = "chart-v";
-        target.document.path = "charts/calf-granary/Chart.yaml";
-        dependencies = [ "calf-granary-server" ];
-        pins.calf-granary-server = {
-          path = "charts/calf-granary/Chart.yaml";
-          key = [ "appVersion" ];
+        calf-granary-chart = {
+          tagPrefix = "chart-v";
+          target.document.path = "charts/calf-granary/Chart.yaml";
+          dependencies = [ "calf-granary-server" ];
+          pins.calf-granary-server = {
+            path = "charts/calf-granary/Chart.yaml";
+            key = [ "appVersion" ];
+          };
         };
       };
     };
     releaseWorkflow.enable = true;
-    images.calf-granary-server = {
+    oci.images.calf-granary-server = {
       package = "calf-granary-server";
       platforms = [ "linux/amd64" ];
       user = {
@@ -136,7 +138,7 @@ in
   perSystem =
     { config, pkgs, ... }:
     {
-      ephemeris.images.calf-granary-server.contents = [ pkgs.cacert ];
+      ephemeris.oci.images.calf-granary-server.contents = [ pkgs.cacert ];
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         calf-granary-client-assets = pkgs.runCommand "calf-granary-client-assets" { } (
           ''

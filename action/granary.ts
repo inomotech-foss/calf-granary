@@ -94,7 +94,7 @@ function withSlash(url: string): string {
   return url.endsWith("/") ? url : `${url}/`;
 }
 
-/** Checks the shape of a token response. */
+/** Checks the fields of a token response. */
 function isIssued(value: unknown): value is Issued {
   return (
     isRecord(value) &&
@@ -106,7 +106,7 @@ function isIssued(value: unknown): value is Issued {
   );
 }
 
-/** Checks the shape of a cache description. */
+/** Checks the fields of a cache description. */
 function isCacheInfo(value: unknown): value is CacheInfo {
   return (
     isRecord(value) &&

@@ -5,9 +5,7 @@ name = "calf-granary-server-db"
 edition = "2024"
 rust-version = "1.85"
 description = "Generated Postgres bindings for the server queries"
-keywords = ["cache", "ci", "nix", "yocto"]
 categories = ["database"]
-publish = false
 
 [package.version]
 workspace = true
@@ -19,6 +17,9 @@ workspace = true
 workspace = true
 
 [package.repository]
+workspace = true
+
+[package.publish]
 workspace = true
 
 [dependencies.chrono]

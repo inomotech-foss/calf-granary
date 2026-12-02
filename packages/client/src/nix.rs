@@ -161,8 +161,8 @@ impl Closure {
     }
 
     /// Groups the selected paths into rounds. Each path comes after the
-    /// selected paths that it references, so a cache never holds a path
-    /// without its references.
+    /// selected paths that it references. A cache then contains each path
+    /// only after its references.
     pub(crate) fn rounds(&self, selected: impl Fn(&str) -> bool) -> Vec<Vec<(&str, &PathInfo)>> {
         let mut waiting: HashMap<&str, usize> = HashMap::new();
         let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();

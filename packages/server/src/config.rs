@@ -34,7 +34,7 @@ const DEFAULT_COLLECTION_GRACE: Duration = Duration::from_hours(24);
 /// The shortest grace period that is safe for slow uploads.
 const SAFE_COLLECTION_GRACE: Duration = Duration::from_hours(1);
 
-/// How many uploads one process stores at the same time unless configured.
+/// How many uploads one process stores concurrently unless configured.
 const DEFAULT_MAX_UPLOADS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
 /// How long issued tokens are valid unless configured.
@@ -62,7 +62,7 @@ pub(crate) struct Config {
     tiers: Tiers,
     /// How long issued tokens are valid, 6 hours by default.
     token_lifetime: Option<ConfigDuration>,
-    /// The URL that clients reach the server at, such as
+    /// The URL that clients use for the server, such as
     /// `https://granary.example.org`.
     ///
     /// Without it, `/token` derives URLs from the request's `Host` and
@@ -72,8 +72,8 @@ pub(crate) struct Config {
     ///
     /// Uploads must finish within this time.
     collection_grace: Option<ConfigDuration>,
-    /// How many uploads one process stores at the same time, 16 by default.
-    /// Others wait. Each upload buffers up to 40 MiB.
+    /// How many uploads one process stores concurrently, 16 by default.
+    /// Further uploads wait for a free slot. Each upload buffers up to 40 MiB.
     max_uploads: Option<NonZeroUsize>,
 }
 
@@ -129,8 +129,8 @@ impl Config {
 
     /// Sets up the caches.
     ///
-    /// Fails if a cache names an unknown store, or if a fallback names an
-    /// unknown cache or a cache that has a fallback itself.
+    /// Fails if a cache references an unknown store, or if a fallback
+    /// references an unknown cache or a cache that has a fallback itself.
     pub(crate) fn caches(&self) -> Result<Caches, ConfigError> {
         for (name, cache) in &self.caches {
             match (&cache.store, cache.protocol) {
@@ -176,14 +176,14 @@ impl Config {
         Ok(Caches::new(caches))
     }
 
-    /// The URL that clients reach the server at.
+    /// The URL that clients use for the server.
     pub(crate) fn public_url(&self) -> Option<&str> {
         self.public_url.as_deref()
     }
 
     /// Sets up the token exchange.
     ///
-    /// Fails if a tier names an unknown cache.
+    /// Fails if a tier references an unknown cache.
     pub(crate) fn exchange(self, key: TokenKey) -> Result<Exchange, ConfigError> {
         for tier in self.tiers.iter() {
             if let Some(cache) = tier
@@ -260,11 +260,11 @@ impl StoreConfig {
 #[serde(deny_unknown_fields)]
 struct CacheConfig {
     /// The store that new chunks go to. Required unless the protocol is
-    /// hashserv, which keeps no content.
+    /// hashserv, which doesn't store content.
     store: Option<StoreName>,
     /// Whether content is split into deduplicated, compressed chunks.
     ///
-    /// Worth it for content that isn't compressed already.
+    /// Use it for content that isn't compressed already.
     #[serde(default)]
     chunking: bool,
     /// The protocol that clients speak.
@@ -339,7 +339,7 @@ impl CacheConfig {
 /// Errors from loading the configuration.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ConfigError {
-    /// A fallback names a missing cache or one with its own fallback.
+    /// A fallback references a missing cache or one with its own fallback.
     #[error("cache {cache} falls back to {fallback}, which is missing or has a fallback itself")]
     Fallback {
         /// The cache with the fallback.
@@ -374,7 +374,7 @@ pub(crate) enum ConfigError {
         #[source]
         source: TomlError,
     },
-    /// Two stores share objects.
+    /// The stores share objects.
     #[error("stores {store} and {other} use the same bucket and prefix")]
     SharedStorage {
         /// The store whose prefix contains the other's.
@@ -400,14 +400,14 @@ pub(crate) enum ConfigError {
         #[source]
         source: SigningKeyError,
     },
-    /// A cache has a store although its protocol keeps no content, or lacks
-    /// one although it does.
+    /// A cache has a store although its protocol doesn't store content, or
+    /// lacks one although it does.
     #[error("cache {cache}: files and nix caches need a store, hashserv caches have none")]
     StoreSetting {
         /// The cache.
         cache: CacheName,
     },
-    /// A cache names an unknown store.
+    /// A cache references an unknown store.
     #[error("cache {cache} names the unknown store {store}")]
     Store {
         /// The cache.
@@ -415,7 +415,7 @@ pub(crate) enum ConfigError {
         /// The unknown store.
         store: StoreName,
     },
-    /// A tier names an unknown cache.
+    /// A tier references an unknown cache.
     #[error("tier {tier} names the unknown cache {cache}")]
     TierCache {
         /// The tier.

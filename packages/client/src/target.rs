@@ -14,7 +14,7 @@ pub(crate) struct Connection {
     /// A granary write token for the caches.
     #[arg(long, env = "GRANARY_TOKEN", hide_env_values = true)]
     token: String,
-    /// How many uploads run at the same time.
+    /// How many uploads run concurrently.
     #[arg(long, default_value_t = 4)]
     jobs: usize,
 }
@@ -48,7 +48,7 @@ impl Connection {
         &self.token
     }
 
-    /// How many uploads run at the same time, at least one.
+    /// How many uploads run concurrently, at least one.
     pub(crate) fn jobs(&self) -> usize {
         self.jobs.max(1)
     }

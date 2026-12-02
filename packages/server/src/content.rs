@@ -3,7 +3,7 @@
 //! Postgres is the source of truth. Chunks and blobs are shared by every
 //! cache and identified by the SHA-256 of their plain content. Object keys
 //! are random, so a race between two writers of the same chunk leaves one
-//! object that the loser deletes.
+//! object that the other writer deletes.
 
 mod chunker;
 mod collect;

@@ -10,7 +10,7 @@ use std::{fs, io, slice};
 use crate::yocto::Kind;
 
 /// How long after a directory changes its listing can still miss entries,
-/// because file systems store modification times with limited precision.
+/// because file systems store the modification time with limited precision.
 const RACY: Duration = Duration::from_secs(2);
 
 /// Finds the files in a directory that belong in a cache. It keeps what it
@@ -19,7 +19,7 @@ const RACY: Duration = Duration::from_secs(2);
 pub(crate) struct Scanner {
     /// The directory, such as `SSTATE_DIR` or `DL_DIR`.
     root: Dir,
-    /// What the directory holds.
+    /// What the directory contains.
     kind: Kind,
     /// Only files modified at or after this time are found.
     since: Option<SystemTime>,

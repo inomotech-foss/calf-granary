@@ -20,7 +20,7 @@ use crate::store::StoreName;
 /// How many chunks or objects are handled per query.
 const BATCH_SIZE: usize = 1000;
 
-/// How many objects are deleted at the same time.
+/// How many objects are deleted concurrently.
 const DELETE_CONCURRENCY: usize = 16;
 
 /// What collection deleted.
@@ -164,7 +164,7 @@ pub(crate) enum CollectError {
     /// Deleting an object failed.
     #[error("failed to delete an object")]
     Delete(#[source] object_store::Error),
-    /// The grace period reaches back further than timestamps can represent.
+    /// The grace period exceeds the range of a timestamp.
     #[error("the grace period is too long")]
     Grace,
     /// Listing the objects failed.
@@ -172,8 +172,8 @@ pub(crate) enum CollectError {
     List(#[source] object_store::Error),
 }
 
-/// Deletes the objects of a store that no chunk references and that are
-/// older than `cutoff`.
+/// Deletes the objects of a store that are older than `cutoff` and are
+/// unreferenced by chunks.
 async fn sweep(
     client: &Client,
     name: &StoreName,

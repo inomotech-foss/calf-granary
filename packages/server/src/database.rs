@@ -24,7 +24,7 @@ const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Command-line arguments that locate Postgres.
 ///
-/// The `sslmode` of the URL decides whether TLS is used. With `prefer`, the
+/// The `sslmode` of the URL sets whether TLS is used. With `prefer`, the
 /// default, and `require`, the server certificate is always verified.
 #[derive(Debug, Args)]
 pub(crate) struct DatabaseArgs {
@@ -108,7 +108,7 @@ pub(crate) struct Database {
 }
 
 impl Database {
-    /// Opens a single connection and drives it in the background.
+    /// Opens a connection and drives it in the background.
     pub(crate) async fn connect(&self) -> Result<Client, tokio_postgres::Error> {
         let (client, connection) = self.config.connect(self.tls.clone()).await?;
         tokio::spawn(async move {

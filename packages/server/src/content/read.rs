@@ -36,7 +36,7 @@ const RETRY_DELAY: Duration = Duration::from_millis(100);
 /// whole content has, are converted as a stream.
 const MAX_BULK_SIZE: usize = 4 * 1024 * 1024;
 
-/// How a blob's bytes are delivered.
+/// The encoding of the delivered bytes of a blob.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Encoding {
     /// The plain content.
@@ -56,15 +56,15 @@ impl From<ChunkCompression> for Encoding {
 
 /// A chunk to read.
 struct Part {
-    /// The store that holds the object.
+    /// The store that contains the object.
     store: Arc<dyn ObjectStore>,
     /// The object.
     key: Path,
-    /// How the object is stored.
+    /// The encoding of the stored object.
     stored: Encoding,
     /// The plain size in bytes.
     size: usize,
-    /// How the chunk is delivered.
+    /// The encoding of the delivered chunk.
     encoding: Encoding,
 }
 

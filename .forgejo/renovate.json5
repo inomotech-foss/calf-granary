@@ -37,6 +37,15 @@
       matchPackageNames: ["*"],
     },
     {
+      description: "Regenerate npm-lock after npm updates",
+      matchManagers: ["npm"],
+      postUpgradeTasks: {
+        commands: ["nix run .#ephemeris-generate"],
+        executionMode: "update",
+        fileFilters: ["package.json", "package-lock.json"],
+      },
+    },
+    {
       description: "Reconcile Ephemeris after its flake input updates",
       groupName: null,
       matchDepNames: ["ephemeris"],
@@ -47,6 +56,18 @@
           "nix run .#ephemeris-generate",
         ],
         executionMode: "update",
+        fileFilters: ["**/*"],
+      },
+    },
+    {
+      description: "Reconcile Ephemeris after lock file maintenance",
+      matchUpdateTypes: ["lockFileMaintenance"],
+      postUpgradeTasks: {
+        commands: [
+          "nix run .#ephemeris -- files apply",
+          "nix run .#ephemeris-generate",
+        ],
+        executionMode: "branch",
         fileFilters: ["**/*"],
       },
     },
@@ -67,15 +88,6 @@
       description: "Leave in-range Cargo updates to lockfile maintenance",
       matchManagers: ["cargo"],
       rangeStrategy: "replace",
-    },
-    {
-      description: "Regenerate the lockfile after npm updates",
-      matchManagers: ["npm"],
-      postUpgradeTasks: {
-        commands: ["nix run .#ephemeris-generate"],
-        executionMode: "update",
-        fileFilters: ["**/package.json", "**/package-lock.json"],
-      },
     },
     {
       description: "Leave the tools that Ephemeris pins to Ephemeris",

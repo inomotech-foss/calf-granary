@@ -45,8 +45,7 @@ async fn client(server: &Server, token: &str, args: &[&str]) -> String {
     log
 }
 
-/// Makes a file unreadable. Returns false if it stays readable, which it does
-/// for root.
+/// Makes a file unreadable. Returns false if root can still read it.
 fn lock(path: &Path) -> bool {
     fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
     fs::File::open(path).is_err()

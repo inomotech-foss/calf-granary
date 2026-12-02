@@ -178,7 +178,7 @@ pub(crate) enum ProtocolName {
     Files,
     /// A Nix binary cache.
     Nix,
-    /// A hash equivalence server for Yocto builds.
+    /// A hash equivalence server for Yocto.
     Hashserv,
 }
 
@@ -189,7 +189,7 @@ pub(crate) enum Protocol {
     Files,
     /// A Nix binary cache.
     Nix(NixCache),
-    /// A hash equivalence server for Yocto builds.
+    /// A hash equivalence server for Yocto.
     Hashserv,
 }
 
@@ -229,12 +229,12 @@ impl NixCache {
     }
 }
 
-/// A cache: a namespace of entries with a retention.
+/// A namespace of entries with a retention.
 #[derive(Debug)]
 pub(crate) struct Cache {
     /// The name.
     name: CacheName,
-    /// The store that new chunks go to, unless the cache keeps no content.
+    /// The store that new chunks go to, unless the cache doesn't store content.
     store: Option<StoreName>,
     /// Whether content is split into deduplicated, compressed chunks.
     chunking: bool,
@@ -304,7 +304,7 @@ impl Cache {
     }
 
     /// The store that the cache's chunks belong in and its retention, unless
-    /// the cache keeps no content.
+    /// the cache doesn't store content.
     pub(crate) fn placement(&self) -> Option<(&StoreName, Option<Duration>)> {
         Some((self.store.as_ref()?, self.retention))
     }
@@ -451,7 +451,7 @@ pub(crate) enum LookupError {
     Digest(#[from] InvalidSha256),
 }
 
-/// A cache that keeps no content.
+/// A cache that doesn't store content.
 #[derive(Debug, thiserror::Error)]
 #[error("cache {0} keeps no content")]
 pub(crate) struct NoStore(CacheName);
@@ -465,7 +465,7 @@ pub(crate) enum PutError {
     /// Recording the entry failed.
     #[error("failed to record the entry")]
     Database(#[from] tokio_postgres::Error),
-    /// The cache keeps no content.
+    /// The cache doesn't store content.
     #[error(transparent)]
     NoStore(#[from] NoStore),
     /// Storing the content failed.
@@ -479,7 +479,7 @@ pub(crate) enum ExpireError {
     /// Deleting the entries failed.
     #[error("failed to delete the expired entries")]
     Database(#[from] tokio_postgres::Error),
-    /// The retention reaches back further than timestamps can represent.
+    /// The retention exceeds the range of a timestamp.
     #[error("the retention is too long")]
     Retention,
 }

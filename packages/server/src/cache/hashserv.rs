@@ -242,8 +242,8 @@ impl Cache {
 
     /// Records a report and returns the unihash that the task now has.
     ///
-    /// The first output hash wins: a new report adopts the unihash of the
-    /// oldest other task with the same output hash, here or in the fallback.
+    /// A new report gets the unihash of the oldest other task with the same
+    /// output hash, here or in the fallback.
     /// Reports of the same output hash wait for each other.
     pub(crate) async fn report(
         &self,
@@ -317,8 +317,8 @@ impl Cache {
         Ok(row.map_or(report.unihash, |row| row.unihash))
     }
 
-    /// Records that a task is equivalent to a unihash, unless the task has
-    /// one already, and returns the task's unihash.
+    /// Records that a task is equivalent to a unihash if the task has none
+    /// yet. Returns the task's unihash.
     pub(crate) async fn report_equivalent(
         &self,
         client: &Client,

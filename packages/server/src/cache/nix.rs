@@ -162,7 +162,7 @@ impl NarCompression {
 impl Cache {
     /// Stores a NAR file that `nix copy` uploads before its narinfo.
     ///
-    /// The file is decompressed, so its chunks deduplicate with every other
+    /// The file is decompressed. Its chunks then deduplicate with every other
     /// NAR. Its hash and size are kept to check the narinfo against.
     pub(crate) async fn put_nar_file<S, E>(
         &self,
@@ -312,13 +312,13 @@ pub(crate) enum NixPutError {
     /// The NAR doesn't match the claimed hash or size.
     #[error("the NAR doesn't match its hash and size")]
     Mismatch,
-    /// The cache keeps no content.
+    /// The cache doesn't store content.
     #[error(transparent)]
     NoStore(#[from] NoStore),
-    /// A narinfo names a NAR file that wasn't uploaded.
+    /// A narinfo references a NAR file that wasn't uploaded.
     #[error("the narinfo names a NAR file that wasn't uploaded")]
     MissingNar,
-    /// The NAR file is larger than Postgres can count.
+    /// The NAR file size exceeds the Postgres integer range.
     #[error("the NAR file is too large")]
     TooLarge,
     /// Storing the NAR failed.

@@ -79,7 +79,7 @@ impl Accesses {
 /// Collects object reads and writes them to Postgres in batches.
 #[derive(Debug, Default)]
 pub(crate) struct AccessLog {
-    /// The reads.
+    /// The recorded reads.
     accesses: Mutex<Accesses>,
 }
 

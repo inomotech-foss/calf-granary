@@ -18,7 +18,7 @@ use super::{Content, new_object_key};
 /// How many chunk IDs one placement query covers.
 const ID_SPAN: i64 = 10_000;
 
-/// How many chunks are copied at the same time.
+/// How many chunks are copied concurrently.
 const COPY_CONCURRENCY: usize = 8;
 
 /// Where the chunks of a cache belong.
@@ -149,7 +149,7 @@ pub(crate) enum TierError {
     /// Finding or updating chunks failed.
     #[error("failed to update the chunk records")]
     Database(#[from] tokio_postgres::Error),
-    /// No random object key could be generated.
+    /// Generating a random object key failed.
     #[error("failed to generate an object key")]
     Random,
     /// Reading a chunk failed.

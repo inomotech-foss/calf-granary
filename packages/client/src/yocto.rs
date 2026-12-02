@@ -19,7 +19,7 @@ use url::Url;
 use crate::scan::{self, Scanner};
 use crate::target::{Connection, Target};
 
-/// How many keys one missing-keys request asks about.
+/// How many keys one missing-keys request checks.
 const MISSING_BATCH: usize = 1000;
 
 /// The endings of sstate files that mirrors serve. Others are temporary.
@@ -52,7 +52,7 @@ pub(crate) struct FilesArgs {
     since: Option<u64>,
 }
 
-/// What a directory holds.
+/// What a directory contains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// `SSTATE_DIR`, with files in subdirectories.
@@ -81,7 +81,7 @@ impl Kind {
 /// The body of a missing-keys request.
 #[derive(Debug, Serialize)]
 struct MissingRequest<'a> {
-    /// The keys to ask about.
+    /// The keys to check.
     keys: &'a [String],
 }
 

@@ -14,7 +14,7 @@ use url::Url;
 use crate::nix::{self, Closure, NixError, PathInfo, Systems};
 use crate::target::{Connection, Target};
 
-/// How many store paths one missing-paths request asks about.
+/// How many store paths one missing-paths request checks.
 const MISSING_BATCH: usize = 1000;
 
 /// Command-line arguments of `nix push`.

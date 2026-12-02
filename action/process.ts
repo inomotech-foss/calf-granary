@@ -44,7 +44,7 @@ export async function output(
   });
 }
 
-/** Starts a program that outlives the step, with its output in `log`.
+/** Starts a program that keeps running after the step, with its output in `log`.
  * Returns its process ID, or nothing if it didn't start. */
 export function detach(
   program: string,

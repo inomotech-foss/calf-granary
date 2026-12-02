@@ -11,7 +11,7 @@ use serde::Deserialize;
 /// The name of a store.
 ///
 /// Names consist of lowercase ASCII letters, digits and dashes and start with
-/// a letter or digit. Chunks record the name of the store that holds them.
+/// a letter or digit. Chunks record the name of the store that contains them.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub(crate) struct StoreName(String);

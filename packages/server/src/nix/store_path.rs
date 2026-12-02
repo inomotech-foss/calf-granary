@@ -10,7 +10,7 @@ const HASH_LEN: usize = 32;
 /// The longest name part of a store path.
 const MAX_NAME_LEN: usize = 211;
 
-/// The hash part of a store path, which names its narinfo.
+/// The hash part of a store path, which is the name of its narinfo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StorePathHash([u8; HASH_LEN]);
 

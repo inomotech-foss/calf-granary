@@ -39,7 +39,7 @@ impl ExchangeError {
 }
 
 impl Tokens {
-    /// The URL that clients reach the server at, without a trailing slash.
+    /// The URL that clients use for the server, without a trailing slash.
     fn base_url(&self, headers: &HeaderMap) -> Cow<'_, str> {
         if let Some(url) = self.public_url.as_deref() {
             return Cow::Borrowed(url.trim_end_matches('/'));
@@ -58,7 +58,7 @@ struct Tokens {
     exchange: Arc<Exchange>,
     /// Describes the granted caches.
     caches: Arc<Caches>,
-    /// The URL that clients reach the server at, if configured.
+    /// The URL that clients use for the server, if configured.
     public_url: Option<Arc<str>>,
 }
 
@@ -89,7 +89,7 @@ struct CacheInfo<'a> {
     name: &'a str,
     /// The protocol, `files`, `nix` or `hashserv`.
     protocol: &'static str,
-    /// What the cache is for, such as `sstate` or `downloads`.
+    /// The purpose of the cache, such as `sstate` or `downloads`.
     role: &'a str,
     /// The URL that clients use.
     url: String,
@@ -187,7 +187,7 @@ fn describe<'a>(cache: &'a Cache, base: &str, write: bool) -> CacheInfo<'a> {
     }
 }
 
-/// The URL that the request reached the server at, from the `Host` and
+/// The URL that the request was sent to, from the `Host` and
 /// `X-Forwarded-Proto` headers.
 fn request_url(headers: &HeaderMap) -> String {
     let host = headers

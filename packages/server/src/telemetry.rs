@@ -25,7 +25,7 @@ pub(crate) const SCOPE: &str = "calf-granary-server";
 /// The `service.namespace` that the commands share.
 const SERVICE_NAMESPACE: &str = "calf-granary";
 
-/// A kind of telemetry that OTLP carries.
+/// A kind of telemetry that OTLP exports.
 #[derive(Clone, Copy, Debug)]
 enum Signal {
     /// Log records.
@@ -187,7 +187,7 @@ fn filter() -> EnvFilter {
         .from_env_lossy()
 }
 
-/// Checks whether the callsite is a span, not an event.
+/// Checks whether the callsite is a span.
 ///
 /// Events are exported as log records only.
 fn is_span(metadata: &Metadata<'_>) -> bool {

@@ -55,14 +55,7 @@ features = ["internal-logs", "logs", "metrics", "trace"]
 
 [dependencies.opentelemetry-otlp]
 workspace = true
-features = [
-  "http-proto",
-  "internal-logs",
-  "logs",
-  "metrics",
-  "reqwest-blocking-client",
-  "trace",
-]
+features = ["http-proto", "internal-logs", "logs", "metrics", "reqwest-blocking-client", "trace"]
 
 [dependencies.opentelemetry_sdk]
 workspace = true

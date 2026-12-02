@@ -29,7 +29,7 @@ use crate::token::{Grant, TokenKey};
 /// The most keys one missing-keys request may ask about.
 const MAX_KEYS: usize = 10_000;
 
-/// How many NAR files are compressed with xz at the same time.
+/// How many NAR files are compressed with xz concurrently.
 const XZ_CONCURRENCY: usize = 2;
 
 /// Shared state of the object routes.
@@ -49,7 +49,7 @@ struct Objects {
     metrics: ObjectMetrics,
     /// Request statistics of hashserv caches.
     hashserv: Arc<HashservStats>,
-    /// Limits the NAR files compressed with xz at the same time.
+    /// Limits the NAR files compressed with xz concurrently.
     xz: Arc<Semaphore>,
 }
 
@@ -130,7 +130,7 @@ impl Objects {
         }
     }
 
-    /// Checks that the cache is public or the request carries a granary
+    /// Checks that the cache is public or the request contains a granary
     /// token that may read it.
     ///
     /// Refusals without a token challenge for basic authentication, so that
@@ -149,7 +149,7 @@ impl Objects {
         }
     }
 
-    /// Checks that the request carries a granary token that may write to the
+    /// Checks that the request contains a granary token that may write to the
     /// cache.
     fn authorize(&self, headers: &HeaderMap, cache: &str) -> Result<Grant, StatusCode> {
         let token = credential(headers).ok_or(StatusCode::UNAUTHORIZED)?;

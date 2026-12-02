@@ -10,6 +10,7 @@ readme = "README.md"
 rust-version = "1.99"
 version = "0.2.1"
 description = "Build caches for CI runners"
+publish = false
 
 [workspace.dependencies]
 calf-granary-server-db = { path = "packages/server-db", default-features = false, version = "0.2.0" }
@@ -54,8 +55,6 @@ url = { version = "2.5.8", default-features = false }
 zstd = { version = "0.14.3", default-features = false }
 
 # Managed by Ephemeris. Set lints through ephemeris.rust.lints.
-[workspace.lints]
-
 [workspace.lints.clippy]
 absolute_paths = "warn"
 alloc_instead_of_core = "warn"
@@ -174,6 +173,7 @@ trivial_numeric_casts = "warn"
 unit_bindings = "warn"
 unnameable_types = "warn"
 unreachable_pub = "warn"
+unsafe_code = "warn"
 unused_extern_crates = "warn"
 unused_import_braces = "warn"
 unused_lifetimes = "warn"

@@ -16,7 +16,7 @@ use tokio::time;
 /// How long a client may take to send the request headers.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The most connections served at the same time. Further clients wait.
+/// The most connections served concurrently. Further clients wait.
 const MAX_CONNECTIONS: u32 = 4096;
 
 /// How long accepting waits after an error, such as too many open files.

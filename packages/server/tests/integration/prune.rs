@@ -1,4 +1,4 @@
-//! Deleting objects that outlived their retention.
+//! Deleting objects older than their retention.
 
 use core::time::Duration;
 

@@ -29,10 +29,10 @@ use crate::store::StoreName;
 /// in one request.
 const PART_SIZE: usize = 8 * 1024 * 1024;
 
-/// How many parts of one object are uploaded at the same time.
+/// How many parts of one object are uploaded concurrently.
 const PART_CONCURRENCY: usize = 4;
 
-/// How many chunks of one blob are stored at the same time.
+/// How many chunks of one blob are stored concurrently.
 const CHUNK_CONCURRENCY: usize = 8;
 
 /// A blob whose chunks are stored but which no entry references yet.
@@ -220,7 +220,7 @@ pub(crate) enum WriteError {
     /// Recording the content failed.
     #[error("failed to record the content")]
     Database(#[from] tokio_postgres::Error),
-    /// No random object key could be generated.
+    /// Generating a random object key failed.
     #[error("failed to generate an object key")]
     Random(#[source] Unspecified),
     /// Object storage failed.
@@ -229,7 +229,7 @@ pub(crate) enum WriteError {
     /// A compression task panicked.
     #[error("the compression task failed")]
     Task(#[source] JoinError),
-    /// The content is larger than Postgres can count.
+    /// The content size exceeds the Postgres integer range.
     #[error("the content is too large")]
     TooLarge,
     /// The store isn't configured.
@@ -359,7 +359,7 @@ where
     Ok((hash.finish(), size))
 }
 
-/// Deletes an object that no chunk references, logging failures.
+/// Deletes an object that is unreferenced by chunks, logging failures.
 ///
 /// Objects that remain are swept by garbage collection.
 pub(super) async fn discard(objects: &dyn ObjectStore, key: &Path) {

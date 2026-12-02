@@ -29,7 +29,7 @@ impl Chunker {
     /// Adds bytes and appends the chunks that are certain now to `out`.
     ///
     /// The last cut point in the buffer may still move when more bytes
-    /// arrive, so the bytes after the second to last one are kept.
+    /// arrive. The bytes after the second to last one are kept for that.
     pub(super) fn push(&mut self, bytes: &[u8], out: &mut Vec<Bytes>) {
         self.buffer.extend_from_slice(bytes);
         if self.buffer.len() < MAX_SIZE.saturating_mul(2) {

@@ -275,9 +275,10 @@ impl Server {
 
 /// The binary under test.
 ///
-/// nextest sets `NEXTEST_BIN_EXE_<name>` to the path in an extracted archive.
-/// The path from the build only holds when the tests run where they were
-/// built.
+/// nextest sets `NEXTEST_BIN_EXE_<name>` to the path in the remapped target
+/// directory.
+/// The path from the build is only valid when the tests run where they
+/// were built.
 pub(crate) fn server_bin() -> PathBuf {
     env::var_os("NEXTEST_BIN_EXE_calf-granary-server").map_or_else(
         || PathBuf::from(env!("CARGO_BIN_EXE_calf-granary-server")),
@@ -293,8 +294,7 @@ pub(crate) fn client_bin() -> PathBuf {
     )
 }
 
-/// The server package directory, which nextest remaps in an extracted
-/// archive.
+/// The server package directory, which nextest remaps to the workspace.
 pub(crate) fn manifest_dir() -> PathBuf {
     env::var_os("CARGO_MANIFEST_DIR")
         .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from)
@@ -326,7 +326,7 @@ pub(crate) fn text(output: &Output) -> String {
 
 /// Connects to Postgres and drives the connection in the background.
 ///
-/// Trusts the CA in `GRANARY_DATABASE_CA`.
+/// Verifies the server with the CA in `GRANARY_DATABASE_CA`.
 async fn connect(url: &str) -> Client {
     let mut roots = RootCertStore::empty();
     if let Some(path) = env::var_os("GRANARY_DATABASE_CA") {

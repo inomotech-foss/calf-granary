@@ -197,8 +197,8 @@ pub(crate) enum MigrationError {
 
 /// Applies the pending migrations and returns how many there were.
 ///
-/// All migrations run in one transaction that holds an advisory lock, so
-/// concurrent runs wait for each other and a failure leaves the schema as it
+/// The pending migrations run in one transaction with an advisory lock.
+/// Concurrent runs wait for each other, and a failure leaves the schema as it
 /// was. Fails if the database has migrations from a newer binary.
 pub(crate) async fn migrate(client: &mut Client) -> Result<usize, MigrationError> {
     let transaction = client.transaction().await.map_err(MigrationError::Ledger)?;
@@ -224,8 +224,8 @@ pub(crate) async fn migrate(client: &mut Client) -> Result<usize, MigrationError
 
 /// Checks that every embedded migration was applied.
 ///
-/// Migrations from a newer binary are allowed, so the previous release keeps
-/// running while a new one rolls out.
+/// Migrations from a newer binary are allowed. The previous release can then
+/// run while a new one rolls out.
 pub(crate) async fn verify(client: &Client) -> Result<(), MigrationError> {
     let applied = Applied::read(client).await?;
     let plan = Plan::new(MIGRATIONS, &applied)?;

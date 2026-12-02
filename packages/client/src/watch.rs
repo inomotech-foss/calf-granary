@@ -26,8 +26,8 @@ pub(crate) struct WatchArgs {
     /// Seconds between scans.
     #[arg(long, default_value_t = 120)]
     interval: u64,
-    /// Seconds that a file must stay unmodified before it's uploaded, so
-    /// that files still being written are skipped.
+    /// Seconds without a modification before a file is uploaded. This skips
+    /// files that are still being written.
     #[arg(long, default_value_t = 60)]
     settle: u64,
     /// The Nix cache to push new store paths to.

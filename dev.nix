@@ -59,12 +59,12 @@ in
   };
 
   ephemeris.checks.integration = {
+    group = "rust-tests";
+    inputs = [ "**" ];
     command = ''
       export GRANARY_DATABASE_URL="host=127.0.0.1 port=$PGPORT user=$PGUSER dbname=$PGDATABASE sslmode=require"
       export GRANARY_DATABASE_CA=$PGSSLROOTCERT
-      dir=$(mktemp -d)
-      trap 'rm -rf "$dir"' EXIT
-      cargo nextest run --archive-file "$EPHEMERIS_RUST_TESTS" --workspace-remap . --extract-to "$dir" --tool-config-file "ephemeris:$EPHEMERIS_NEXTEST_CONFIG" --run-ignored only
+      cargo nextest run --binaries-metadata "$EPHEMERIS_RUST_TESTS/target/nextest/binaries-metadata.json" --cargo-metadata "$EPHEMERIS_RUST_TESTS/target/nextest/cargo-metadata.json" --workspace-remap . --target-dir-remap "$EPHEMERIS_RUST_TESTS/target" --tool-config-file "ephemeris:$EPHEMERIS_NEXTEST_CONFIG" --run-ignored only
     '';
     services = [
       "postgres"
