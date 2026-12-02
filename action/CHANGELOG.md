@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
+### Fixed
+
+- show the cause of errors in the action
+- retry the client download
+- read the public caches when the client download fails
+
 ## [0.1.0] - 2026-10-30
 
 ### Added
