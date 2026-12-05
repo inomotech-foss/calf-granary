@@ -162,6 +162,7 @@ impl NixWatch {
         };
         for (path, _) in pushed.closure.iter() {
             if !pushed.failed.contains(path)
+                && !pushed.skipped.contains(path)
                 && let Some(cached) = nix::hash_part(path).and_then(|hash| self.paths.get_mut(hash))
             {
                 *cached = true;

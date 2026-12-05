@@ -41,10 +41,10 @@ pub(crate) enum NixError {
     Spawn(#[source] io::Error),
 }
 
-/// The systems of derivations, as `nix derivation show` prints them.
+/// Derivations, as `nix derivation show` prints them.
 #[derive(Debug, Default, Deserialize)]
 #[serde(untagged)]
-pub(crate) enum Systems {
+pub(crate) enum Derivations {
     /// No derivations were shown.
     #[default]
     None,
@@ -62,10 +62,44 @@ pub(crate) enum Systems {
 pub(crate) struct Derivation {
     /// The system that builds it.
     system: String,
+    /// The environment of the build.
+    #[serde(default)]
+    env: Env,
 }
 
-impl Systems {
-    /// Reads the systems of the derivations that are in the store.
+/// The attributes of a derivation environment that matter for pushing.
+#[derive(Debug, Default, Deserialize)]
+struct Env {
+    /// The `granarySkip` attribute. Nix prints `true` as `1`.
+    #[serde(rename = "granarySkip")]
+    granary_skip: Option<String>,
+    /// The attributes as JSON, if the derivation uses structured attributes.
+    #[serde(rename = "__json")]
+    json: Option<String>,
+}
+
+/// The structured attributes that matter for pushing.
+#[derive(Debug, Deserialize)]
+struct StructuredAttrs {
+    /// The `granarySkip` attribute.
+    #[serde(rename = "granarySkip")]
+    granary_skip: Option<bool>,
+}
+
+impl Derivation {
+    /// Whether the derivation sets `granarySkip` to true.
+    fn skips(&self) -> bool {
+        match (&self.env.granary_skip, &self.env.json) {
+            (Some(value), _) => value == "1",
+            (None, Some(json)) => serde_json::from_str::<StructuredAttrs>(json)
+                .is_ok_and(|attrs| attrs.granary_skip == Some(true)),
+            (None, None) => false,
+        }
+    }
+}
+
+impl Derivations {
+    /// Reads the derivations that are in the store.
     ///
     /// Derivations that aren't in the store, such as those of substituted
     /// paths, are left out.
@@ -111,14 +145,23 @@ impl Systems {
         serde_json::from_slice(&output.stdout).map_err(NixError::Parse)
     }
 
-    /// The system of a derivation, given as a full store path.
-    pub(crate) fn get(&self, deriver: &str) -> Option<&str> {
-        let derivation = match self {
+    /// A derivation, given as a full store path.
+    fn find(&self, deriver: &str) -> Option<&Derivation> {
+        match self {
             Self::None => None,
             Self::Nested { derivations } => derivations.get(deriver.rsplit('/').next()?),
             Self::Flat(derivations) => derivations.get(deriver),
-        }?;
-        Some(&derivation.system)
+        }
+    }
+
+    /// The system of a derivation, given as a full store path.
+    pub(crate) fn get(&self, deriver: &str) -> Option<&str> {
+        Some(&self.find(deriver)?.system)
+    }
+
+    /// Whether a derivation, given as a full store path, sets `granarySkip`.
+    pub(crate) fn skip(&self, deriver: &str) -> bool {
+        self.find(deriver).is_some_and(Derivation::skips)
     }
 }
 
@@ -155,9 +198,48 @@ impl Closure {
         self.0.len()
     }
 
+    /// What Nix knows about a store path in the closure.
+    pub(crate) fn get(&self, path: &str) -> Option<&PathInfo> {
+        self.0.get(path)
+    }
+
     /// The store paths and their info.
     pub(crate) fn iter(&self) -> btree_map::Iter<'_, String, PathInfo> {
         self.0.iter()
+    }
+
+    /// The paths to upload out of the `wanted` ones. Paths that are `skipped`
+    /// are left out unless a path that is kept references them, directly or
+    /// through other wanted paths.
+    pub(crate) fn kept(
+        &self,
+        wanted: impl Fn(&str) -> bool,
+        skipped: impl Fn(&str) -> bool,
+    ) -> HashSet<&str> {
+        let mut kept = HashSet::new();
+        let mut stack: Vec<&str> = self
+            .0
+            .keys()
+            .map(String::as_str)
+            .filter(|path| wanted(path) && !skipped(path))
+            .collect();
+        kept.extend(stack.iter().copied());
+        while let Some(path) = stack.pop() {
+            let references = self
+                .0
+                .get(path)
+                .into_iter()
+                .flat_map(|info| &info.references);
+            for reference in references {
+                if wanted(reference)
+                    && let Some((reference, _)) = self.0.get_key_value(reference)
+                    && kept.insert(reference.as_str())
+                {
+                    stack.push(reference);
+                }
+            }
+        }
+        kept
     }
 
     /// Groups the selected paths into rounds. Each path comes after the
@@ -321,14 +403,81 @@ mod tests {
     #[test]
     fn reads_derivation_systems() {
         let deriver = "/nix/store/abc-hello.drv";
-        let newer: Systems = serde_json::from_str(
+        let newer: Derivations = serde_json::from_str(
             r#"{"derivations": {"abc-hello.drv": {"system": "x86_64-linux"}}, "version": 4}"#,
         )
         .unwrap();
-        let older: Systems =
+        let older: Derivations =
             serde_json::from_str(r#"{"/nix/store/abc-hello.drv": {"system": "aarch64-linux"}}"#)
                 .unwrap();
         assert_eq!(newer.get(deriver), Some("x86_64-linux"), "base names");
         assert_eq!(older.get(deriver), Some("aarch64-linux"), "full paths");
+    }
+
+    #[test]
+    fn reads_skip_flag() {
+        let deriver = "/nix/store/abc-hello.drv";
+        let nested: Derivations = serde_json::from_str(
+            r#"{"derivations": {"abc-hello.drv": {"system": "x", "env": {"granarySkip": "1"}}}, "version": 4}"#,
+        )
+        .unwrap();
+        let flat: Derivations = serde_json::from_str(
+            r#"{"/nix/store/abc-hello.drv": {"system": "x", "env": {"granarySkip": "1"}}}"#,
+        )
+        .unwrap();
+        let unset: Derivations = serde_json::from_str(
+            r#"{"/nix/store/abc-hello.drv": {"system": "x", "env": {"granarySkip": ""}}}"#,
+        )
+        .unwrap();
+        let structured: Derivations = serde_json::from_str(
+            r#"{"/nix/store/abc-hello.drv": {"system": "x", "env": {"__json": "{\"granarySkip\":true}"}}}"#,
+        )
+        .unwrap();
+        let plain: Derivations =
+            serde_json::from_str(r#"{"/nix/store/abc-hello.drv": {"system": "x"}}"#).unwrap();
+        assert!(nested.skip(deriver), "nested shape");
+        assert!(flat.skip(deriver), "flat shape");
+        assert!(!unset.skip(deriver), "false prints as an empty string");
+        assert!(structured.skip(deriver), "structured attributes");
+        assert!(!plain.skip(deriver), "no environment");
+        assert!(!plain.skip("/nix/store/other.drv"), "unknown derivation");
+    }
+
+    #[test]
+    fn keeps_what_kept_paths_need() {
+        let info = |references: &[&str]| {
+            serde_json::json!({
+                "narHash": "sha256-7MZnIH9eNsFHNb8PnARyBCoAG3LUDzeNeskUBTxjZ7A=",
+                "narSize": 1,
+                "references": references,
+            })
+        };
+        let closure: Closure = serde_json::from_value(serde_json::json!({
+            "archive": info(&["tool"]),
+            "tool": info(&[]),
+            "needed": info(&["lib"]),
+            "lib": info(&["libc"]),
+            "libc": info(&[]),
+            "app": info(&["needed"]),
+        }))
+        .unwrap();
+        let skipped = |path: &str| matches!(path, "archive" | "lib");
+        let mut kept: Vec<&str> = closure.kept(|_| true, skipped).into_iter().collect();
+        kept.sort_unstable();
+        assert_eq!(
+            kept,
+            ["app", "lib", "libc", "needed", "tool"],
+            "a skipped path stays if a kept path needs it, the skipped root is left out"
+        );
+        let mut narrowed: Vec<&str> = closure
+            .kept(|path| path != "tool", |path| path == "archive")
+            .into_iter()
+            .collect();
+        narrowed.sort_unstable();
+        assert_eq!(
+            narrowed,
+            ["app", "lib", "libc", "needed"],
+            "the references of a skipped root are not uploaded because of it"
+        );
     }
 }
