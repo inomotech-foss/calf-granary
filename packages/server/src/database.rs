@@ -17,6 +17,7 @@ use tokio::sync::Notify;
 use tokio_postgres::{Client, Config};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
+use crate::migrations::{MigrationError, Migrations};
 use crate::notifications;
 
 /// How long a request waits for a free connection before it fails.
@@ -47,9 +48,17 @@ pub(crate) struct DatabaseArgs {
         default_value = "16"
     )]
     connections: NonZeroUsize,
+    /// The directory with the schema migrations.
+    #[arg(long = "migrations", env = "GRANARY_MIGRATIONS")]
+    migrations: PathBuf,
 }
 
 impl DatabaseArgs {
+    /// Reads the schema migrations.
+    pub(crate) fn migrations(&self) -> Result<Migrations, MigrationError> {
+        Migrations::load(&self.migrations)
+    }
+
     /// Prepares connections with the configured TLS trust.
     pub(crate) fn open(&self) -> Result<Database, TlsError> {
         let provider = Arc::new(aws_lc_rs::default_provider());

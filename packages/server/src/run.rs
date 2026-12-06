@@ -10,7 +10,7 @@ use deadpool_postgres::{BuildError, PoolError};
 
 use crate::config::{Config, ConfigError};
 use crate::database::{DatabaseArgs, TlsError};
-use crate::migrations::{self, MigrationError};
+use crate::migrations::MigrationError;
 use crate::tasks::{LEASE, LeaseLost, Runner, TaskError, TaskKind, WorkerId, renewing_lease};
 
 /// Command-line arguments of the `prune` command.
@@ -32,7 +32,7 @@ impl RunArgs {
         let content = config.content()?;
         let pool = self.database.open()?.pool().map_err(RunError::Pool)?;
         let client = pool.get().await.map_err(RunError::Connect)?;
-        migrations::verify(&client).await?;
+        self.database.migrations()?.verify(&client).await?;
 
         let worker = WorkerId::current();
         let id = start_task()

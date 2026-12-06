@@ -19,7 +19,7 @@ use tokio::time;
 
 use crate::config::{Config, ConfigError};
 use crate::database::{DatabaseArgs, TlsError};
-use crate::migrations::{self, MigrationError};
+use crate::migrations::MigrationError;
 use crate::tasks::{LEASE, Runner, TaskKind, WorkerId, renewing_lease};
 
 /// The channel on which Postgres announces pending tasks.
@@ -63,7 +63,7 @@ impl WorkerArgs {
         let database = self.database.open()?;
         let pool = database.pool().map_err(WorkerError::Pool)?;
         let client = pool.get().await.map_err(WorkerError::Connect)?;
-        migrations::verify(&client).await?;
+        self.database.migrations()?.verify(&client).await?;
         drop(client);
 
         let mut terminate = signal(SignalKind::terminate()).map_err(WorkerError::Signal)?;

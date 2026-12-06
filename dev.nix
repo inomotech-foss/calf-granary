@@ -151,6 +151,7 @@ in
             GRANARY_CONFIG = "{state}/config.toml";
             GRANARY_DATABASE_URL = "host=127.0.0.1 port=15432 user=postgres dbname=postgres sslmode=require";
             GRANARY_LISTEN = "127.0.0.1:18080";
+            GRANARY_MIGRATIONS = "${./packages/server/migrations}";
             AWS_ALLOW_HTTP = "true";
           };
         };

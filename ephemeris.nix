@@ -123,7 +123,10 @@ in
         uid = 65534;
         gid = 65534;
       };
-      environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-bundle.crt";
+      environment = {
+        SSL_CERT_FILE = "/etc/ssl/certs/ca-bundle.crt";
+        GRANARY_MIGRATIONS = "/share/calf-granary-server/migrations";
+      };
       release.unit = "calf-granary-server";
     };
     charts.calf-granary = {
@@ -138,7 +141,13 @@ in
   perSystem =
     { config, pkgs, ... }:
     {
-      ephemeris.oci.images.calf-granary-server.contents = [ pkgs.cacert ];
+      ephemeris.oci.images.calf-granary-server.contents = [
+        pkgs.cacert
+        (pkgs.runCommand "calf-granary-server-migrations" { } ''
+          mkdir -p $out/share/calf-granary-server
+          cp -r ${./packages/server/migrations} $out/share/calf-granary-server/migrations
+        '')
+      ];
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         calf-granary-client-assets = pkgs.runCommand "calf-granary-client-assets" { } (
           ''

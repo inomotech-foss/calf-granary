@@ -17,7 +17,7 @@ use crate::access::AccessLog;
 use crate::config::{Config, ConfigError};
 use crate::database::{DatabaseArgs, TlsError};
 use crate::http;
-use crate::migrations::{self, MigrationError};
+use crate::migrations::MigrationError;
 use crate::token::{ShortSecret, TokenSecretArgs};
 
 /// Command-line arguments of the `serve` command.
@@ -50,7 +50,7 @@ impl ServeArgs {
         let exchange = config.exchange(key.clone())?;
         let pool = self.database.open()?.pool().map_err(ServeError::Pool)?;
         let client = pool.get().await.map_err(ServeError::Connect)?;
-        migrations::verify(&client).await?;
+        self.database.migrations()?.verify(&client).await?;
         drop(client);
 
         let terminate = signal(SignalKind::terminate()).map_err(ServeError::Signal)?;

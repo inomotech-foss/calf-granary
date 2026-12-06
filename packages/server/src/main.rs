@@ -97,7 +97,7 @@ impl Command {
                     .connect()
                     .await
                     .map_err(CommandError::Connect)?;
-                let count = migrations::migrate(&mut client).await?;
+                let count = database.migrations()?.migrate(&mut client).await?;
                 tracing::info!(count, "migrations applied");
                 Ok(())
             }

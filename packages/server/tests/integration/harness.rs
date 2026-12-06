@@ -140,6 +140,7 @@ impl Stack {
             .args(args)
             .env("GRANARY_CONFIG", self.dir.join("config.toml"))
             .env("GRANARY_DATABASE_URL", &self.database_url)
+            .env("GRANARY_MIGRATIONS", manifest_dir().join("migrations"))
             .env("GRANARY_TOKEN_SECRET", SECRET)
             .env_remove("OTEL_EXPORTER_OTLP_ENDPOINT")
             .kill_on_drop(true);
