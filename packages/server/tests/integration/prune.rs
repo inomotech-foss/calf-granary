@@ -8,7 +8,7 @@ use reqwest::StatusCode;
 use reqwest::header::AUTHORIZATION;
 use tokio::time;
 
-use crate::harness::{Stack, text};
+use crate::harness::{EMPTY, Stack, text};
 
 const CACHES: &str = r#"
 collection_grace = "1s"
@@ -236,4 +236,60 @@ fallback = "main"
         retired, 1,
         "the old object is deleted after the grace period"
     );
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres and object storage"]
+async fn deletes_old_finished_tasks() {
+    let stack = Stack::new(EMPTY).await;
+    stack.migrate().await;
+    let database = stack.database().await;
+    let insert = async |state: &str, failure: Option<&str>, age: Option<&str>| -> i64 {
+        database
+            .query_one(
+                "INSERT INTO task (kind, requested_by, state, worker, lease_expires_at, failure, \
+                 created_at, finished_at) VALUES ('tier', 'test', $1::text::task_state, CASE WHEN \
+                 $1 = 'running' THEN 'gone' END, CASE WHEN $1 = 'running' THEN now() + interval \
+                 '1 hour' END, $2, now() - interval '60 days', now() - $3::text::interval) \
+                 RETURNING id",
+                &[&state, &failure, &age],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    };
+    let old_done = insert("done", None, Some("31 days")).await;
+    insert("failed", Some("broken"), Some("31 days")).await;
+    let recent_done = insert("done", None, Some("29 days")).await;
+    let pending = insert("pending", None, None).await;
+    let running = insert("running", None, None).await;
+    database
+        .execute(
+            "INSERT INTO tier_run (task_id, moved_chunks, moved_bytes) VALUES ($1, 0, 0)",
+            &[&old_done],
+        )
+        .await
+        .unwrap();
+
+    let output = stack.run(&["prune"]).await;
+    assert!(output.status.success(), "prune failed: {}", text(&output));
+
+    let remaining: Vec<i64> = database
+        .query("SELECT id FROM task WHERE kind = 'tier' ORDER BY id", &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(
+        remaining,
+        [recent_done, pending, running],
+        "only old finished tasks are deleted"
+    );
+    let results: i64 = database
+        .query_one("SELECT count(*) FROM tier_run", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(results, 0, "the results of deleted tasks are deleted");
 }

@@ -789,3 +789,27 @@ impl NextDeadlineStmt {
         }
     }
 }
+pub struct DeleteFinishedTasksStmt(&'static str, Option<tokio_postgres::Statement>);
+pub fn delete_finished_tasks() -> DeleteFinishedTasksStmt {
+    DeleteFinishedTasksStmt(
+        "DELETE FROM task WHERE state IN ('done', 'failed') AND finished_at < now() - \
+         make_interval(secs => $1::float8)",
+        None,
+    )
+}
+impl DeleteFinishedTasksStmt {
+    pub async fn prepare<'a, C: GenericClient>(
+        mut self,
+        client: &'a C,
+    ) -> Result<Self, tokio_postgres::Error> {
+        self.1 = Some(client.prepare(self.0).await?);
+        Ok(self)
+    }
+    pub async fn bind<'c, 'a, 's, C: GenericClient>(
+        &'s self,
+        client: &'c C,
+        retention_seconds: &'a f64,
+    ) -> Result<u64, tokio_postgres::Error> {
+        client.execute(self.0, &[retention_seconds]).await
+    }
+}

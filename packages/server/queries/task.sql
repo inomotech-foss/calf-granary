@@ -81,3 +81,8 @@ SELECT extract(epoch FROM least(
     (SELECT min(due_at) FROM task WHERE state = 'pending'),
     (SELECT min(lease_expires_at) FROM task WHERE state = 'running')
 ) - now())::float8 AS seconds;
+
+--! delete_finished_tasks
+DELETE FROM task
+WHERE state IN ('done', 'failed')
+    AND finished_at < now() - make_interval(secs => :retention_seconds::float8);

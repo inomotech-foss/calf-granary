@@ -5,12 +5,14 @@ mod metrics;
 
 use core::error::Error as _;
 use core::str::FromStr;
+use core::time::Duration;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 use std::{env, process};
 
 use calf_granary_server_db::queries::content::{StoreSizes, store_sizes};
+use calf_granary_server_db::queries::task::delete_finished_tasks;
 use calf_granary_server_db::queries::task_result::{
     record_prune_collection, record_prune_expiry, record_tier_run,
 };
@@ -22,6 +24,9 @@ pub(crate) use self::lease::{LEASE, LeaseLost, renewing as renewing_lease};
 use self::metrics::TaskMetrics;
 use crate::cache::{CacheName, Caches, ExpireError};
 use crate::content::{CollectError, CollectStats, Content, Placement, TierError};
+
+/// How long finished tasks and their results are kept.
+const TASK_RETENTION: Duration = Duration::from_hours(30 * 24);
 
 /// A kind of task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,8 +121,9 @@ impl Runner {
         result
     }
 
-    /// Expires the entries of every cache, collects unreferenced content
-    /// and records what was deleted.
+    /// Expires the entries of every cache and collects unreferenced content.
+    ///
+    /// Also deletes finished tasks older than [`TASK_RETENTION`].
     async fn prune(&self, id: i64) -> Result<(), TaskError> {
         let client = self.pool.get().await?;
         let now = Utc::now();
@@ -168,6 +174,11 @@ impl Runner {
             retired_objects,
             "collected unreferenced content"
         );
+
+        let deleted_tasks = delete_finished_tasks()
+            .bind(&client, &TASK_RETENTION.as_secs_f64())
+            .await?;
+        tracing::info!(deleted_tasks, "deleted old finished tasks");
         self.record_store_sizes(&client).await
     }
 
