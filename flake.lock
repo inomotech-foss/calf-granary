@@ -48,11 +48,11 @@
         "vale-ai-tells": "vale-ai-tells"
       },
       "locked": {
-        "lastModified": 1796604483,
-        "narHash": "sha256-mvQ05jrdjA86ny7/sfZMmUNwgRQgVtvn98i++iZlTfE=",
+        "lastModified": 1796649461,
+        "narHash": "sha256-mHqAmj6jOI8+ejV2V2Xnygg/1SpKGPvagQKdcJ6b+/A=",
         "ref": "refs/heads/main",
-        "rev": "0455011cd77806ccc0cc9a4f5664525c5c6e1223",
-        "revCount": 2025,
+        "rev": "d4013f18b07f2612e95493f99b200f77bcc3cf13",
+        "revCount": 2026,
         "type": "git",
         "url": "https://codeberg.org/inomotech/ephemeris"
       },
