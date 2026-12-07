@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-07
+
+### Changed
+
+- Update calf-granary-client to 0.3.0
+
+### Other
+
+- update Ephemeris (#15)
+
 ## [0.1.1] - 2026-12-02
 
 ### Fixed
