@@ -8,6 +8,11 @@ pub struct StartTaskParams<T1: crate::StringSql, T2: crate::StringSql, T3: crate
     pub lease_seconds: f64,
 }
 #[derive(Debug)]
+pub struct SetSchedulePeriodParams<T1: crate::StringSql> {
+    pub seconds: f64,
+    pub kind: T1,
+}
+#[derive(Debug)]
 pub struct ClaimTaskParams<
     T1: crate::StringSql,
     T2: crate::StringSql,
@@ -386,6 +391,53 @@ impl<'c, 'a, 's, C: GenericClient, T1: crate::StringSql, T2: crate::StringSql, T
             &params.worker,
             &params.lease_seconds,
         )
+    }
+}
+pub struct SetSchedulePeriodStmt(&'static str, Option<tokio_postgres::Statement>);
+pub fn set_schedule_period() -> SetSchedulePeriodStmt {
+    SetSchedulePeriodStmt(
+        "UPDATE schedule SET period = make_interval(secs => $1::float8), due_at = least(due_at, \
+         now() + make_interval(secs => $1::float8)) WHERE kind = $2::text",
+        None,
+    )
+}
+impl SetSchedulePeriodStmt {
+    pub async fn prepare<'a, C: GenericClient>(
+        mut self,
+        client: &'a C,
+    ) -> Result<Self, tokio_postgres::Error> {
+        self.1 = Some(client.prepare(self.0).await?);
+        Ok(self)
+    }
+    pub async fn bind<'c, 'a, 's, C: GenericClient, T1: crate::StringSql>(
+        &'s self,
+        client: &'c C,
+        seconds: &'a f64,
+        kind: &'a T1,
+    ) -> Result<u64, tokio_postgres::Error> {
+        client.execute(self.0, &[seconds, kind]).await
+    }
+}
+impl<'a, C: GenericClient + Send + Sync, T1: crate::StringSql>
+    crate::client::async_::Params<
+        'a,
+        'a,
+        'a,
+        SetSchedulePeriodParams<T1>,
+        std::pin::Pin<
+            Box<dyn futures::Future<Output = Result<u64, tokio_postgres::Error>> + Send + 'a>,
+        >,
+        C,
+    > for SetSchedulePeriodStmt
+{
+    fn params(
+        &'a self,
+        client: &'a C,
+        params: &'a SetSchedulePeriodParams<T1>,
+    ) -> std::pin::Pin<
+        Box<dyn futures::Future<Output = Result<u64, tokio_postgres::Error>> + Send + 'a>,
+    > {
+        Box::pin(self.bind(client, &params.seconds, &params.kind))
     }
 }
 pub struct EnqueueDueSchedulesStmt(&'static str, Option<tokio_postgres::Statement>);

@@ -64,6 +64,7 @@ impl WorkerArgs {
         let pool = database.pool().map_err(WorkerError::Pool)?;
         let client = pool.get().await.map_err(WorkerError::Connect)?;
         self.database.migrations()?.verify(&client).await?;
+        config.schedules()?.apply(&client).await?;
         drop(client);
 
         let mut terminate = signal(SignalKind::terminate()).map_err(WorkerError::Signal)?;

@@ -10,6 +10,12 @@ VALUES (
 )
 RETURNING id;
 
+--! set_schedule_period
+UPDATE schedule
+SET period = make_interval(secs => :seconds::float8),
+    due_at = least(due_at, now() + make_interval(secs => :seconds::float8))
+WHERE kind = :kind::text;
+
 --! enqueue_due_schedules
 WITH due AS (
     UPDATE schedule

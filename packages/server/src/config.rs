@@ -22,6 +22,7 @@ use crate::nix::{SigningKey, SigningKeyError};
 use crate::oidc::{Issuer, IssuerConfig};
 use crate::size::ConfigSize;
 use crate::store::{Store, StoreName, Stores};
+use crate::tasks::Schedules;
 use crate::tiers::Tiers;
 use crate::token::TokenKey;
 
@@ -73,6 +74,9 @@ pub(crate) struct Config {
     ///
     /// Uploads must finish within this time.
     collection_grace: Option<ConfigDuration>,
+    /// How often the worker runs each task kind.
+    #[serde(default)]
+    tasks: Schedules,
     /// How many uploads one process stores concurrently, 16 by default.
     /// Further uploads wait for a free slot. Each upload buffers up to 40 MiB.
     max_uploads: Option<NonZeroUsize>,
@@ -132,6 +136,17 @@ impl Config {
             grace,
             self.max_uploads.unwrap_or(DEFAULT_MAX_UPLOADS),
         ))
+    }
+
+    /// The periods of the task kinds.
+    ///
+    /// Fails if a period is zero.
+    pub(crate) fn schedules(&self) -> Result<&Schedules, ConfigError> {
+        if self.tasks.is_valid() {
+            Ok(&self.tasks)
+        } else {
+            Err(ConfigError::Period)
+        }
     }
 
     /// Sets up the caches.
@@ -387,6 +402,9 @@ pub(crate) enum ConfigError {
         /// The store.
         store: StoreName,
     },
+    /// A task period is zero.
+    #[error("task periods must be longer than zero")]
+    Period,
     /// The file isn't valid.
     #[error("failed to parse {}", path.display())]
     Parse {
@@ -484,5 +502,15 @@ mod tests {
             "a prefix within the chunks"
         );
         assert!(!root.contains(&store("other", None)), "another bucket");
+    }
+
+    #[test]
+    fn rejects_zero_task_periods() {
+        let config: Config =
+            toml::from_str("stores = {}\ncaches = {}\n[tasks]\nevict = \"0s\"").unwrap();
+        assert!(
+            matches!(config.schedules(), Err(ConfigError::Period)),
+            "a zero period is rejected"
+        );
     }
 }

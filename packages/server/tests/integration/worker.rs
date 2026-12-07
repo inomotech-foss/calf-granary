@@ -96,3 +96,30 @@ async fn fails_tasks_that_keep_losing_their_worker() {
         "the worker stops cleanly"
     );
 }
+
+#[tokio::test]
+#[ignore = "needs Postgres and object storage"]
+async fn applies_configured_task_periods() {
+    let stack = Stack::new("stores = {}\ncaches = {}\n[tasks]\nprune = \"6h\"").await;
+    stack.migrate().await;
+    let database = stack.database().await;
+    let mut worker = stack.worker();
+    let period = async || -> i64 {
+        database
+            .query_one(
+                "SELECT extract(epoch FROM period)::bigint FROM schedule WHERE kind = 'prune'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    };
+    time::timeout(WAIT, async {
+        while period().await != 6 * 3600 {
+            time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the worker sets the configured period");
+    assert!(terminate(&mut worker).await.success(), "the worker stops");
+}

@@ -2,6 +2,7 @@
 
 mod lease;
 mod metrics;
+mod schedules;
 
 use core::error::Error as _;
 use core::str::FromStr;
@@ -22,6 +23,7 @@ use tracing::Instrument as _;
 
 pub(crate) use self::lease::{LEASE, LeaseLost, renewing as renewing_lease};
 use self::metrics::TaskMetrics;
+pub(crate) use self::schedules::Schedules;
 use crate::cache::{CacheName, Caches, ExpireError};
 use crate::content::{CollectError, CollectStats, Content, Eviction, Placement, TierError};
 
