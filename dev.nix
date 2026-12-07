@@ -131,7 +131,10 @@ in
     in
     {
       ephemeris.checks.integration = {
-        tools = config.ephemeris.rust.tools ++ [ pkgs.nix ];
+        tools = config.ephemeris.rust.tools ++ [
+          pkgs.nix
+          config.ephemeris.services.garage.package
+        ];
         env =
           config.ephemeris.rust.env
           // clients

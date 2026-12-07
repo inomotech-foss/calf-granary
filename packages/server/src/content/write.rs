@@ -1,6 +1,7 @@
 //! Writing content.
 
 use core::error::Error;
+use core::time::Duration;
 use std::io;
 
 use aws_lc_rs::error::Unspecified;
@@ -9,6 +10,7 @@ use calf_granary_server_db::client::GenericClient;
 use calf_granary_server_db::queries::content::{
     claim_chunks, insert_blob, insert_blob_chunks, insert_chunk, touch_chunk,
 };
+use calf_granary_server_db::queries::task::request_task;
 use calf_granary_server_db::types::ChunkCompression;
 use deadpool_postgres::{Pool, PoolError};
 use futures::stream::FuturesOrdered;
@@ -24,10 +26,15 @@ use super::upload::Upload;
 use super::{Content, new_object_key, zstd};
 use crate::sha256::{Hasher, Sha256};
 use crate::store::StoreName;
+use crate::tasks::TaskKind;
 
 /// The size of the parts of multipart uploads. Smaller objects are uploaded
 /// in one request.
 const PART_SIZE: usize = 8 * 1024 * 1024;
+
+/// Text in object storage errors that means the bucket can't take more:
+/// quota errors, a full disk (`XMinioStorageFull`) and HTTP 507.
+const FULL_MARKERS: [&str; 3] = ["quota", "storagefull", "507 insufficient storage"];
 
 /// How many parts of one object are uploaded concurrently.
 const PART_CONCURRENCY: usize = 4;
@@ -56,10 +63,94 @@ impl NewBlob {
 impl Content {
     /// Stores content as one uncompressed chunk in `store`.
     ///
+    /// Fails fast while writes to the store are paused. A write that the
+    /// bucket refuses pauses them.
+    pub(crate) async fn write<S, E>(
+        &self,
+        pool: &Pool,
+        store: &StoreName,
+        body: S,
+    ) -> Result<NewBlob, WriteError>
+    where
+        S: Stream<Item = Result<Bytes, E>> + Unpin + Send,
+        E: Error + Send + Sync + 'static,
+    {
+        self.check_writable(store)?;
+        match self.write_plain(pool, store, body).await {
+            Ok(blob) => Ok(blob),
+            Err(err) => Err(self.check_refused(pool, store, err).await),
+        }
+    }
+
+    /// Splits content into chunks and stores the new ones compressed with
+    /// zstd in `store`.
+    ///
+    /// Fails fast while writes to the store are paused. A write that the
+    /// bucket refuses pauses them.
+    pub(crate) async fn write_chunked<S, E>(
+        &self,
+        pool: &Pool,
+        store: &StoreName,
+        body: S,
+    ) -> Result<NewBlob, WriteError>
+    where
+        S: Stream<Item = Result<Bytes, E>> + Unpin + Send,
+        E: Error + Send + Sync + 'static,
+    {
+        self.check_writable(store)?;
+        match self.write_chunks(pool, store, body).await {
+            Ok(blob) => Ok(blob),
+            Err(err) => Err(self.check_refused(pool, store, err).await),
+        }
+    }
+
+    /// Fails while writes to the store are paused.
+    pub(super) fn check_writable(&self, store: &StoreName) -> Result<(), WriteError> {
+        self.stores
+            .paused(store.as_ref())
+            .map_or(Ok(()), |retry_after| {
+                Err(WriteError::Paused {
+                    store: store.clone(),
+                    retry_after,
+                })
+            })
+    }
+
+    /// Pauses writes to the store and requests an eviction if the bucket
+    /// refused the write.
+    pub(super) async fn check_refused(
+        &self,
+        pool: &Pool,
+        store: &StoreName,
+        err: WriteError,
+    ) -> WriteError {
+        let WriteError::Store(source) = err else {
+            return err;
+        };
+        if !refuses_writes(&source) {
+            return WriteError::Store(source);
+        }
+        let retry_after = self.stores.pause(store.as_ref());
+        tracing::warn!(
+            error = &source as &dyn Error,
+            store = store.as_ref(),
+            retry_after_seconds = retry_after.as_secs(),
+            "the bucket refused a write, pausing writes to the store"
+        );
+        request_eviction(pool).await;
+        WriteError::Refused {
+            store: store.clone(),
+            retry_after,
+            source,
+        }
+    }
+
+    /// Stores content as one uncompressed chunk in `store`.
+    ///
     /// A database connection is only taken once the object is stored. If an
     /// identical chunk exists, the new object is deleted again and the
     /// existing chunk is used.
-    pub(crate) async fn write<S, E>(
+    async fn write_plain<S, E>(
         &self,
         pool: &Pool,
         store: &StoreName,
@@ -71,7 +162,7 @@ impl Content {
     {
         let objects = self
             .stores
-            .get(store.as_ref())
+            .writer(store.as_ref())
             .ok_or_else(|| WriteError::UnknownStore(store.clone()))?;
         let _permit = self.uploads.acquire().await.ok();
         let key = new_object_key().map_err(WriteError::Random)?;
@@ -117,7 +208,7 @@ impl Content {
     /// zstd in `store`.
     ///
     /// Chunks that exist already, in any store, are reused.
-    pub(crate) async fn write_chunked<S, E>(
+    async fn write_chunks<S, E>(
         &self,
         pool: &Pool,
         store: &StoreName,
@@ -129,7 +220,7 @@ impl Content {
     {
         let objects = self
             .stores
-            .get(store.as_ref())
+            .writer(store.as_ref())
             .ok_or_else(|| WriteError::UnknownStore(store.clone()))?
             .as_ref();
         let _permit = self.uploads.acquire().await.ok();
@@ -226,6 +317,25 @@ pub(crate) enum WriteError {
     /// Object storage failed.
     #[error("failed to store the content")]
     Store(#[source] object_store::Error),
+    /// Writes to the store are paused, because its bucket refused one.
+    #[error("writes to the store {store} are paused")]
+    Paused {
+        /// The store.
+        store: StoreName,
+        /// How long writes stay paused.
+        retry_after: Duration,
+    },
+    /// The bucket refused the write, usually because it is full.
+    #[error("the bucket of the store {store} refused the write")]
+    Refused {
+        /// The store.
+        store: StoreName,
+        /// How long writes stay paused.
+        retry_after: Duration,
+        /// The error from object storage.
+        #[source]
+        source: object_store::Error,
+    },
     /// A compression task panicked.
     #[error("the compression task failed")]
     Task(#[source] JoinError),
@@ -235,6 +345,33 @@ pub(crate) enum WriteError {
     /// The store isn't configured.
     #[error("the store {0} isn't configured")]
     UnknownStore(StoreName),
+}
+
+impl WriteError {
+    /// How long until writes to the store resume, if they are paused.
+    pub(crate) const fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::Paused {
+                retry_after,
+                store: _,
+            }
+            | Self::Refused {
+                retry_after,
+                store: _,
+                source: _,
+            } => Some(*retry_after),
+            Self::Body(_)
+            | Self::Collected
+            | Self::Compress(_)
+            | Self::Connect(_)
+            | Self::Database(_)
+            | Self::Random(_)
+            | Self::Store(_)
+            | Self::Task(_)
+            | Self::TooLarge
+            | Self::UnknownStore(_) => None,
+        }
+    }
 }
 
 /// Stores one chunk compressed with zstd unless it exists already, and
@@ -359,6 +496,36 @@ where
     Ok((hash.finish(), size))
 }
 
+/// Whether object storage refused a write because the bucket is full.
+fn refuses_writes(err: &object_store::Error) -> bool {
+    let mut source: Option<&(dyn Error + 'static)> = Some(err);
+    while let Some(current) = source {
+        let text = current.to_string().to_ascii_lowercase();
+        if FULL_MARKERS.iter().any(|marker| text.contains(marker)) {
+            return true;
+        }
+        source = current.source();
+    }
+    false
+}
+
+/// Asks a worker to evict entries soon, logging failures.
+async fn request_eviction(pool: &Pool) {
+    let requested = match pool.get().await {
+        Ok(client) => request_task()
+            .bind(&client, &TaskKind::Evict.name(), &"refused-write")
+            .one()
+            .await
+            .map_err(WriteError::Database),
+        Err(err) => Err(WriteError::Connect(err)),
+    };
+    match requested {
+        Ok(Some(task)) => tracing::info!(task, "requested an eviction"),
+        Ok(None) => {}
+        Err(err) => tracing::warn!(error = &err as &dyn Error, "failed to request an eviction"),
+    }
+}
+
 /// Deletes an object that is unreferenced by chunks, logging failures.
 ///
 /// Objects that remain are swept by garbage collection.
@@ -369,5 +536,42 @@ pub(super) async fn discard(objects: &dyn ObjectStore, key: &Path) {
             key = key.as_ref(),
             "failed to delete an unused object"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_refused_writes() {
+        let refused = [
+            "Server returned non-2xx status code: 403 Forbidden: \
+             <Error><Code>AccessDenied</Code><Message>Forbidden: Bucket size quota is \
+             reached</Message></Error>",
+            "Server returned non-2xx status code: 403 Forbidden: \
+             <Error><Code>QuotaExceeded</Code></Error>",
+            "Server returned non-2xx status code: 507 Insufficient Storage: \
+             <Error><Code>XMinioStorageFull</Code></Error>",
+        ];
+        for text in refused {
+            let err = object_store::Error::PermissionDenied {
+                path: "chunks/a".to_owned(),
+                source: text.into(),
+            };
+            assert!(refuses_writes(&err), "{text} refuses writes");
+        }
+        let passing = [
+            "Server returned non-2xx status code: 403 Forbidden: \
+             <Error><Code>SignatureDoesNotMatch</Code></Error>",
+            "error sending request",
+        ];
+        for text in passing {
+            let err = object_store::Error::Generic {
+                store: "S3",
+                source: text.into(),
+            };
+            assert!(!refuses_writes(&err), "{text} may pass");
+        }
     }
 }

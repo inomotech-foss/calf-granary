@@ -2,11 +2,16 @@
 
 use core::borrow::Borrow;
 use core::fmt;
+use core::time::Duration;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use object_store::ObjectStore;
 use serde::Deserialize;
+
+/// How long writes to a store pause after it refused one.
+const WRITE_PAUSE: Duration = Duration::from_mins(5);
 
 /// The name of a store.
 ///
@@ -63,14 +68,48 @@ pub(crate) struct InvalidStoreName {
 pub(crate) struct Store {
     /// The client for the bucket.
     objects: Arc<dyn ObjectStore>,
+    /// The client for writes, which retries less so that a full bucket
+    /// pauses writes soon.
+    writes: Arc<dyn ObjectStore>,
     /// The size that eviction keeps the referenced content under.
     max_size: Option<u64>,
+    /// When writes resume after the bucket refused one.
+    paused_until: Mutex<Option<Instant>>,
 }
 
 impl Store {
-    /// Wraps the client for the bucket.
-    pub(crate) const fn new(objects: Arc<dyn ObjectStore>, max_size: Option<u64>) -> Self {
-        Self { objects, max_size }
+    /// Wraps the clients for the bucket.
+    pub(crate) const fn new(
+        objects: Arc<dyn ObjectStore>,
+        writes: Arc<dyn ObjectStore>,
+        max_size: Option<u64>,
+    ) -> Self {
+        Self {
+            objects,
+            writes,
+            max_size,
+            paused_until: Mutex::new(None),
+        }
+    }
+
+    /// How long writes stay paused, if they are.
+    fn paused(&self, now: Instant) -> Option<Duration> {
+        let until = (*self
+            .paused_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner))?;
+        until
+            .checked_duration_since(now)
+            .filter(|left| !left.is_zero())
+    }
+
+    /// Pauses writes and returns for how long.
+    fn pause(&self, now: Instant) -> Duration {
+        *self
+            .paused_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = now.checked_add(WRITE_PAUSE);
+        WRITE_PAUSE
     }
 }
 
@@ -89,9 +128,28 @@ impl Stores {
         self.0.get(name).map(|store| &store.objects)
     }
 
+    /// Returns the client for writes to the store with the name.
+    pub(crate) fn writer(&self, name: &str) -> Option<&Arc<dyn ObjectStore>> {
+        self.0.get(name).map(|store| &store.writes)
+    }
+
     /// Returns every store with its name.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&StoreName, &Arc<dyn ObjectStore>)> {
         self.0.iter().map(|(name, store)| (name, &store.objects))
+    }
+
+    /// The time left until writes to the store resume, if they are paused.
+    pub(crate) fn paused(&self, name: &str) -> Option<Duration> {
+        self.0.get(name)?.paused(Instant::now())
+    }
+
+    /// Pauses writes to the store after its bucket refused one.
+    ///
+    /// Returns the length of the pause.
+    pub(crate) fn pause(&self, name: &str) -> Duration {
+        self.0
+            .get(name)
+            .map_or(WRITE_PAUSE, |store| store.pause(Instant::now()))
     }
 
     /// Returns every store that has a maximum size with that size.
@@ -99,5 +157,35 @@ impl Stores {
         self.0
             .iter()
             .filter_map(|(name, store)| Some((name, store.max_size?)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use object_store::memory::InMemory;
+
+    use super::*;
+
+    #[test]
+    fn pauses_writes_for_a_while() {
+        let objects: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let store = Store::new(Arc::clone(&objects), objects, None);
+        let now = Instant::now();
+        assert_eq!(store.paused(now), None, "writes start unpaused");
+        assert_eq!(
+            store.pause(now),
+            WRITE_PAUSE,
+            "the pause has a fixed length"
+        );
+        assert_eq!(
+            store.paused(now + Duration::from_mins(1)),
+            Some(Duration::from_mins(4)),
+            "the rest of the pause is reported"
+        );
+        assert_eq!(
+            store.paused(now + WRITE_PAUSE),
+            None,
+            "writes resume after the pause"
+        );
     }
 }

@@ -18,10 +18,12 @@ use futures::{Stream, StreamExt as _, TryStreamExt as _, stream};
 use serde::{Deserialize, Serialize};
 use tokio_util::io::{ReaderStream, StreamReader};
 
-use super::Objects;
 use super::metrics::{Lookup, Upload};
+use super::{Objects, insufficient_storage};
 use crate::access::Accessed;
-use crate::cache::{Cache, NarCompression, NixCache, NixPutError, ObjectKey, Protocol, Stored};
+use crate::cache::{
+    Cache, NarCompression, NixCache, NixPutError, ObjectKey, Protocol, PutError, Stored,
+};
 use crate::content::{Encoding, WriteError};
 use crate::nix::{
     InfoValue, NarInfo, PathInfo, StorePath, StorePathHash, UploadedNarInfo, parse_sha256,
@@ -322,27 +324,27 @@ async fn nar(state: &Objects, cache: &Cache, hash: &StorePathHash, head: bool) -
 /// NAR files come first and narinfos after them. Other files, such as build
 /// logs, are kept as they are, except under the names of store paths. The
 /// caller checked the token.
-pub(super) async fn put(state: &Objects, cache: &Cache, key: &str, body: Body) -> StatusCode {
+pub(super) async fn put(state: &Objects, cache: &Cache, key: &str, body: Body) -> Response {
     let name = cache.name();
     let stored = if key == "nix-cache-info" {
-        return StatusCode::NO_CONTENT;
+        return StatusCode::NO_CONTENT.into_response();
     } else if key.ends_with(".narinfo") {
         let Ok(text) = to_bytes(body, MAX_NARINFO_SIZE).await else {
-            return StatusCode::PAYLOAD_TOO_LARGE;
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         };
         let Some(info) = str::from_utf8(&text).ok().and_then(UploadedNarInfo::parse) else {
-            return StatusCode::BAD_REQUEST;
+            return StatusCode::BAD_REQUEST.into_response();
         };
         if key.strip_suffix(".narinfo") != Some(info.path.store_path.hash().as_ref()) {
-            return StatusCode::BAD_REQUEST;
+            return StatusCode::BAD_REQUEST.into_response();
         }
         cache.put_narinfo(&state.pool, &info).await
     } else {
         if StorePathHash::try_from(key).is_ok() {
-            return StatusCode::BAD_REQUEST;
+            return StatusCode::BAD_REQUEST.into_response();
         }
         let Ok(object) = ObjectKey::try_from(key.to_owned()) else {
-            return StatusCode::BAD_REQUEST;
+            return StatusCode::BAD_REQUEST.into_response();
         };
         match key.strip_prefix("nar/").map(NarCompression::of_file) {
             Some(Some(compression)) => {
@@ -356,41 +358,23 @@ pub(super) async fn put(state: &Objects, cache: &Cache, key: &str, body: Body) -
                     )
                     .await
             }
-            Some(None) => return StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            None => {
-                return match cache
-                    .put(
-                        &state.content,
-                        &state.pool,
-                        &object,
-                        body.into_data_stream(),
-                    )
-                    .await
-                {
-                    Ok(Stored::New { size: _ }) => StatusCode::CREATED,
-                    Ok(Stored::Existing) => StatusCode::NO_CONTENT,
-                    Err(err) => {
-                        tracing::error!(
-                            error = &err as &dyn Error,
-                            cache = name.as_ref(),
-                            key,
-                            "failed to store a file"
-                        );
-                        StatusCode::BAD_GATEWAY
-                    }
-                };
-            }
+            Some(None) => return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
+            None => return put_file(state, cache, &object, body).await,
         }
     };
     match stored {
         Ok(Stored::New { size }) => {
             state.metrics.upload(name, Upload::Stored);
             state.metrics.stored(name, size);
-            StatusCode::CREATED
+            StatusCode::CREATED.into_response()
         }
         Ok(Stored::Existing) => {
             state.metrics.upload(name, Upload::Existing);
-            StatusCode::NO_CONTENT
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(NixPutError::Write(err)) if let Some(retry_after) = err.retry_after() => {
+            state.metrics.upload(name, Upload::Refused);
+            insufficient_storage(retry_after)
         }
         Err(
             err @ (NixPutError::Mismatch
@@ -404,7 +388,7 @@ pub(super) async fn put(state: &Objects, cache: &Cache, key: &str, body: Body) -
                 key,
                 "rejected an upload"
             );
-            StatusCode::BAD_REQUEST
+            StatusCode::BAD_REQUEST.into_response()
         }
         Err(err) => {
             state.metrics.upload(name, Upload::Error);
@@ -414,7 +398,33 @@ pub(super) async fn put(state: &Objects, cache: &Cache, key: &str, body: Body) -
                 key,
                 "failed to store an upload"
             );
-            StatusCode::BAD_GATEWAY
+            StatusCode::BAD_GATEWAY.into_response()
+        }
+    }
+}
+
+/// Stores a file of a Nix cache that isn't a NAR file or narinfo, such as a
+/// build log.
+async fn put_file(state: &Objects, cache: &Cache, object: &ObjectKey, body: Body) -> Response {
+    let name = cache.name();
+    match cache
+        .put(&state.content, &state.pool, object, body.into_data_stream())
+        .await
+    {
+        Ok(Stored::New { size: _ }) => StatusCode::CREATED.into_response(),
+        Ok(Stored::Existing) => StatusCode::NO_CONTENT.into_response(),
+        Err(PutError::Write(err)) if let Some(retry_after) = err.retry_after() => {
+            state.metrics.upload(name, Upload::Refused);
+            insufficient_storage(retry_after)
+        }
+        Err(err) => {
+            tracing::error!(
+                error = &err as &dyn Error,
+                cache = name.as_ref(),
+                key = object.as_ref(),
+                "failed to store a file"
+            );
+            StatusCode::BAD_GATEWAY.into_response()
         }
     }
 }
@@ -428,23 +438,23 @@ pub(super) async fn upload(
     Path(cache): Path<String>,
     headers: HeaderMap,
     body: Body,
-) -> StatusCode {
+) -> Response {
     let grant = match state.authorize(&headers, &cache) {
         Ok(grant) => grant,
-        Err(status) => return status,
+        Err(status) => return status.into_response(),
     };
     let Some(found) = state.caches.get(&cache) else {
-        return StatusCode::NOT_FOUND;
+        return StatusCode::NOT_FOUND.into_response();
     };
     if !matches!(found.protocol(), Protocol::Nix(_)) {
-        return StatusCode::NOT_FOUND;
+        return StatusCode::NOT_FOUND.into_response();
     }
     let mut body = body.into_data_stream();
     let Some((info, start)) = UploadInfo::read(&mut body).await else {
-        return StatusCode::BAD_REQUEST;
+        return StatusCode::BAD_REQUEST.into_response();
     };
     let Some(info) = info.into_path_info() else {
-        return StatusCode::BAD_REQUEST;
+        return StatusCode::BAD_REQUEST.into_response();
     };
     let path = &info.store_path;
     let nar = stream::iter([Ok(start)]).chain(body);
@@ -456,16 +466,20 @@ pub(super) async fn upload(
             tracing::debug!(sub = grant.sub, cache, %path, size, "stored a store path");
             state.metrics.upload(found.name(), Upload::Stored);
             state.metrics.stored(found.name(), size);
-            StatusCode::CREATED
+            StatusCode::CREATED.into_response()
         }
         Ok(Stored::Existing) => {
             state.metrics.upload(found.name(), Upload::Existing);
-            StatusCode::NO_CONTENT
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(NixPutError::Write(err)) if let Some(retry_after) = err.retry_after() => {
+            state.metrics.upload(found.name(), Upload::Refused);
+            insufficient_storage(retry_after)
         }
         Err(err @ (NixPutError::Mismatch | NixPutError::Write(WriteError::Body(_)))) => {
             state.metrics.upload(found.name(), Upload::Aborted);
             tracing::info!(error = &err as &dyn Error, cache, %path, "rejected a NAR");
-            StatusCode::BAD_REQUEST
+            StatusCode::BAD_REQUEST.into_response()
         }
         Err(err) => {
             state.metrics.upload(found.name(), Upload::Error);
@@ -475,7 +489,7 @@ pub(super) async fn upload(
                 %path,
                 "failed to store a store path"
             );
-            StatusCode::BAD_GATEWAY
+            StatusCode::BAD_GATEWAY.into_response()
         }
     }
 }

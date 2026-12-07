@@ -8,6 +8,8 @@ mod action;
 #[cfg(test)]
 mod forge;
 #[cfg(test)]
+mod full;
+#[cfg(test)]
 mod harness;
 #[cfg(test)]
 mod hashserv;

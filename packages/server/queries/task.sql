@@ -10,6 +10,14 @@ VALUES (
 )
 RETURNING id;
 
+--! request_task : (id?)
+INSERT INTO task (kind, requested_by)
+SELECT :kind::text, :requested_by::text
+WHERE NOT EXISTS (
+    SELECT FROM task WHERE kind = :kind::text AND state = 'pending'
+)
+RETURNING id;
+
 --! set_schedule_period
 UPDATE schedule
 SET period = make_interval(secs => :seconds::float8),

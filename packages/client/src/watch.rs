@@ -107,6 +107,10 @@ impl WatchArgs {
         let settle = Duration::from_secs(self.settle);
         loop {
             time::sleep(Duration::from_secs(self.interval.max(1))).await;
+            if let Some(left) = self.connection.pause().remaining() {
+                tracing::info!(seconds = left.as_secs(), "uploads are paused");
+                continue;
+            }
             if let Some(nix) = &mut nix
                 && let Err(err) = nix.pass(&self.connection).await
             {

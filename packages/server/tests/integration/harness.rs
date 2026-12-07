@@ -352,3 +352,38 @@ fn free_address() -> String {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.local_addr().unwrap().to_string()
 }
+
+/// Creates a bucket whose quota refuses every write and returns its name.
+/// Needs the `garage` CLI and `GARAGE_CONFIG`.
+pub(crate) async fn full_bucket() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos();
+    let name = format!(
+        "full-{}-{}-{nanos}",
+        process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    let config = env::var("GARAGE_CONFIG").expect("GARAGE_CONFIG locates garage");
+    let key = env::var("AWS_ACCESS_KEY_ID").expect("AWS_ACCESS_KEY_ID names the key");
+    for args in [
+        vec!["bucket", "create", &name],
+        vec!["bucket", "allow", "--read", "--write", &name, "--key", &key],
+        vec!["bucket", "set-quotas", "--max-size", "1", &name],
+    ] {
+        let output = Command::new("garage")
+            .arg("-c")
+            .arg(&config)
+            .args(&args)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "garage {args:?} failed: {}",
+            text(&output)
+        );
+    }
+    name
+}

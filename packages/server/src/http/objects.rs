@@ -5,11 +5,14 @@ mod metrics;
 mod nix;
 
 use core::error::Error;
+use core::time::Duration;
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, LAST_MODIFIED, WWW_AUTHENTICATE};
+use axum::http::header::{
+    CONTENT_LENGTH, CONTENT_TYPE, ETAG, LAST_MODIFIED, RETRY_AFTER, WWW_AUTHENTICATE,
+};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -283,21 +286,21 @@ async fn put_object(
     Path((cache, key)): Path<(String, String)>,
     headers: HeaderMap,
     body: Body,
-) -> StatusCode {
+) -> Response {
     let grant = match state.authorize(&headers, &cache) {
         Ok(grant) => grant,
-        Err(status) => return status,
+        Err(status) => return status.into_response(),
     };
     let Some(found) = state.caches.get(&cache) else {
-        return StatusCode::NOT_FOUND;
+        return StatusCode::NOT_FOUND.into_response();
     };
     match found.protocol() {
         Protocol::Files => {}
         Protocol::Nix(_) => return nix::put(&state, found, &key, body).await,
-        Protocol::Hashserv => return StatusCode::METHOD_NOT_ALLOWED,
+        Protocol::Hashserv => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
     }
     let Ok(object) = ObjectKey::try_from(key) else {
-        return StatusCode::BAD_REQUEST;
+        return StatusCode::BAD_REQUEST.into_response();
     };
     match found
         .put(
@@ -318,11 +321,15 @@ async fn put_object(
             );
             state.metrics.upload(found.name(), Upload::Stored);
             state.metrics.stored(found.name(), size);
-            StatusCode::CREATED
+            StatusCode::CREATED.into_response()
         }
         Ok(Stored::Existing) => {
             state.metrics.upload(found.name(), Upload::Existing);
-            StatusCode::NO_CONTENT
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(PutError::Write(err)) if let Some(retry_after) = err.retry_after() => {
+            state.metrics.upload(found.name(), Upload::Refused);
+            insufficient_storage(retry_after)
         }
         Err(err @ PutError::Write(WriteError::Body(_))) => {
             state.metrics.upload(found.name(), Upload::Aborted);
@@ -332,7 +339,7 @@ async fn put_object(
                 key = object.as_ref(),
                 "upload aborted"
             );
-            StatusCode::BAD_REQUEST
+            StatusCode::BAD_REQUEST.into_response()
         }
         Err(err) => {
             state.metrics.upload(found.name(), Upload::Error);
@@ -342,9 +349,20 @@ async fn put_object(
                 key = object.as_ref(),
                 "failed to store an object"
             );
-            StatusCode::BAD_GATEWAY
+            StatusCode::BAD_GATEWAY.into_response()
         }
     }
+}
+
+/// Answers `507 Insufficient Storage` with the seconds until writes resume,
+/// so that clients stop uploading until then.
+pub(super) fn insufficient_storage(retry_after: Duration) -> Response {
+    let seconds = retry_after.as_secs().max(1);
+    (
+        StatusCode::INSUFFICIENT_STORAGE,
+        [(RETRY_AFTER, seconds.to_string())],
+    )
+        .into_response()
 }
 
 /// Answers which keys neither a files cache nor its fallback has.

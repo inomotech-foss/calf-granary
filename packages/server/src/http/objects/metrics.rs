@@ -40,6 +40,8 @@ pub(super) enum Upload {
     Existing,
     /// The client stopped sending the body.
     Aborted,
+    /// The store is full, so writes are paused.
+    Refused,
     /// Object storage failed.
     Error,
 }
@@ -51,6 +53,7 @@ impl Upload {
             Self::Stored => "stored",
             Self::Existing => "existing",
             Self::Aborted => "aborted",
+            Self::Refused => "refused",
             Self::Error => "error",
         }
     }

@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::{fs, io, path};
 
-use object_store::ObjectStore;
 use object_store::aws::AmazonS3Builder;
 use object_store::path::Path;
 use object_store::prefix::PrefixStore;
+use object_store::{BackoffConfig, ObjectStore, RetryConfig};
 use reqwest::Client;
 use serde::Deserialize;
 use toml::de::Error as TomlError;
@@ -41,6 +41,18 @@ const DEFAULT_MAX_UPLOADS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
 /// How long issued tokens are valid unless configured.
 const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_hours(6);
+
+/// How writes to object storage are retried. A full bucket can answer 507,
+/// which the default configuration retries for minutes.
+const WRITE_RETRY: RetryConfig = RetryConfig {
+    backoff: BackoffConfig {
+        init_backoff: Duration::from_millis(100),
+        max_backoff: Duration::from_secs(5),
+        base: 2.0,
+    },
+    max_retries: 2,
+    retry_timeout: Duration::from_secs(30),
+};
 
 /// How long fetching an issuer's keys may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -120,7 +132,9 @@ impl Config {
                     store: name.clone(),
                 });
             }
-            stores.insert(name.clone(), Store::new(store.connect(name)?, max_size));
+            let objects = store.connect(name, RetryConfig::default())?;
+            let writes = store.connect(name, WRITE_RETRY)?;
+            stores.insert(name.clone(), Store::new(objects, writes, max_size));
         }
         let grace = self
             .collection_grace
@@ -244,7 +258,7 @@ struct StoreConfig {
     prefix: Option<String>,
     /// The size that eviction keeps the store under by deleting the least
     /// recently used entries. Eviction shrinks the store to 90% of it. It
-    /// runs every 10 minutes.
+    /// runs every 10 minutes and when the bucket refuses a write.
     ///
     /// Only content that entries reference counts. Set it below the bucket's
     /// quota to leave room for uploads and for content that awaits collection.
@@ -268,10 +282,15 @@ impl StoreConfig {
             .collect()
     }
 
-    /// Creates the client for the bucket.
-    fn connect(&self, name: &StoreName) -> Result<Arc<dyn ObjectStore>, ConfigError> {
+    /// Creates a client for the bucket.
+    fn connect(
+        &self,
+        name: &StoreName,
+        retry: RetryConfig,
+    ) -> Result<Arc<dyn ObjectStore>, ConfigError> {
         let store = AmazonS3Builder::from_env()
             .with_bucket_name(&self.bucket)
+            .with_retry(retry)
             .build()
             .map_err(|source| ConfigError::Storage {
                 store: name.clone(),

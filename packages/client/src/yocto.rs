@@ -131,6 +131,9 @@ pub(crate) enum FilesError {
         #[source]
         source: io::Error,
     },
+    /// The server is out of space, so uploads are paused.
+    #[error("the server is out of space")]
+    Paused,
     /// The cache rejected an upload.
     #[error("the cache rejected {key} with {status}")]
     Rejected {
@@ -169,13 +172,16 @@ fn is_temporary(name: &str) -> bool {
 async fn missing<'a>(
     http: &Client,
     url: &Url,
-    token: &str,
+    connection: &Connection,
     batch: Vec<scan::File<'a>>,
 ) -> Result<Vec<(scan::File<'a>, String)>, FilesError> {
+    if connection.pause().remaining().is_some() {
+        return Err(FilesError::Paused);
+    }
     let keys: Vec<String> = batch.iter().map(|file| file.key()).collect();
     let answer: Missing = http
         .post(url.clone())
-        .bearer_auth(token)
+        .bearer_auth(connection.token())
         .json(&MissingRequest { keys: &keys })
         .send()
         .await
@@ -215,14 +221,15 @@ where
     let base = connection.url([cache]);
     let failed = stream::iter(files)
         .chunks(MISSING_BATCH)
-        .then(|batch| missing(&http, &missing_url, connection.token(), batch))
+        .then(|batch| missing(&http, &missing_url, connection, batch))
         .map_ok(|batch| stream::iter(batch).map(Ok))
         .try_flatten()
-        .map_ok(|(file, key)| upload(&http, &base, connection.token(), file, key).map(Ok))
+        .map_ok(|(file, key)| upload(&http, &base, connection, file, key).map(Ok))
         .try_buffer_unordered(connection.jobs())
         .try_fold(0usize, async |failed, uploaded: Result<(), FilesError>| {
             Ok(match uploaded {
                 Ok(()) => failed,
+                Err(FilesError::Paused) => failed.saturating_add(1),
                 Err(err) => {
                     tracing::warn!(error = &err as &dyn Error, "upload failed");
                     failed.saturating_add(1)
@@ -230,6 +237,9 @@ where
             })
         })
         .await?;
+    if failed > 0 && connection.pause().remaining().is_some() {
+        return Err(FilesError::Paused);
+    }
     if failed > 0 {
         return Err(FilesError::Failed(failed));
     }
@@ -242,10 +252,13 @@ where
 async fn upload(
     http: &Client,
     base: &Url,
-    token: &str,
+    connection: &Connection,
     file: scan::File<'_>,
     key: String,
 ) -> Result<(), FilesError> {
+    if connection.pause().remaining().is_some() {
+        return Err(FilesError::Paused);
+    }
     let mut url = base.clone();
     if let Ok(mut segments) = url.path_segments_mut() {
         segments.extend(key.split('/'));
@@ -256,7 +269,7 @@ async fn upload(
         .map_err(|source| FilesError::Open { path, source })?;
     let response = http
         .put(url)
-        .bearer_auth(token)
+        .bearer_auth(connection.token())
         .body(Body::wrap_stream(ReaderStream::new(contents)))
         .send()
         .await
@@ -267,6 +280,10 @@ async fn upload(
     match response.status() {
         StatusCode::CREATED => tracing::info!(key, "uploaded"),
         StatusCode::NO_CONTENT => tracing::info!(key, "already cached"),
+        StatusCode::INSUFFICIENT_STORAGE => {
+            connection.pause().start(&response);
+            return Err(FilesError::Paused);
+        }
         status => return Err(FilesError::Rejected { key, status }),
     }
     file.set_cached(true);

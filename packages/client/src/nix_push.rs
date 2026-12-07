@@ -78,8 +78,8 @@ struct Uploader<'a> {
     http: Client,
     /// The upload endpoint.
     url: Url,
-    /// The write token.
-    token: &'a str,
+    /// The server.
+    connection: &'a Connection,
     /// The systems of the derivations in the closure.
     systems: Systems,
 }
@@ -94,6 +94,9 @@ impl PushArgs {
             |_| false,
         )
         .await?;
+        if !pushed.failed.is_empty() && self.target.connection().pause().remaining().is_some() {
+            return Err(PushError::Paused);
+        }
         if !pushed.failed.is_empty() {
             return Err(PushError::Failed(pushed.failed.len()));
         }
@@ -104,6 +107,9 @@ impl PushArgs {
 impl Uploader<'_> {
     /// Uploads the NAR of one store path.
     async fn upload(&self, path: &str, info: &PathInfo) -> Result<(), PushError> {
+        if self.connection.pause().remaining().is_some() {
+            return Err(PushError::Paused);
+        }
         let metadata = UploadInfo {
             store_path: path,
             references: &info.references,
@@ -124,7 +130,7 @@ impl Uploader<'_> {
         let response = self
             .http
             .put(self.url.clone())
-            .bearer_auth(self.token)
+            .bearer_auth(self.connection.token())
             .body(Body::wrap_stream(body))
             .send()
             .await
@@ -142,6 +148,10 @@ impl Uploader<'_> {
         match response.status() {
             StatusCode::CREATED => tracing::info!(path, "uploaded"),
             StatusCode::NO_CONTENT => tracing::info!(path, "already cached"),
+            StatusCode::INSUFFICIENT_STORAGE => {
+                self.connection.pause().start(&response);
+                return Err(PushError::Paused);
+            }
             status => {
                 return Err(PushError::Rejected {
                     path: path.to_owned(),
@@ -171,6 +181,9 @@ pub(crate) enum PushError {
     /// Nix failed.
     #[error(transparent)]
     Nix(#[from] NixError),
+    /// The server is out of space, so uploads are paused.
+    #[error("the server is out of space")]
+    Paused,
     /// The cache rejected an upload.
     #[error("the cache rejected {path} with {status}")]
     Rejected {
@@ -215,7 +228,7 @@ where
         .filter_map(|(path, _)| nix::hash_part(path));
     let missing: HashSet<String> = stream::iter(hashes)
         .chunks(MISSING_BATCH)
-        .then(|batch| ask_missing(&http, &missing_url, connection.token(), batch))
+        .then(|batch| ask_missing(&http, &missing_url, connection, batch))
         .map_ok(|batch| stream::iter(batch).map(Ok::<_, PushError>))
         .try_flatten()
         .try_collect()
@@ -228,7 +241,7 @@ where
     let uploader = Uploader {
         http,
         url: connection.url(["_api", "nix", cache, "upload"]),
-        token: connection.token(),
+        connection,
         systems: Systems::read(&derivations).await?,
     };
     let rounds = closure.rounds(|path| {
@@ -257,9 +270,15 @@ where
             })
             .buffer_unordered(connection.jobs())
             .for_each(|(path, uploaded)| {
-                if let Err(err) = uploaded {
-                    tracing::warn!(error = &err as &dyn Error, path, "push failed");
-                    failed.insert(path.to_owned());
+                match uploaded {
+                    Ok(()) => {}
+                    Err(PushError::Paused) => {
+                        failed.insert(path.to_owned());
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = &err as &dyn Error, path, "push failed");
+                        failed.insert(path.to_owned());
+                    }
                 }
                 future::ready(())
             })
@@ -272,12 +291,15 @@ where
 async fn ask_missing(
     http: &Client,
     url: &Url,
-    token: &str,
+    connection: &Connection,
     hashes: Vec<&str>,
 ) -> Result<Vec<String>, PushError> {
+    if connection.pause().remaining().is_some() {
+        return Err(PushError::Paused);
+    }
     let answer: Missing = http
         .post(url.clone())
-        .bearer_auth(token)
+        .bearer_auth(connection.token())
         .json(&MissingRequest { hashes: &hashes })
         .send()
         .await

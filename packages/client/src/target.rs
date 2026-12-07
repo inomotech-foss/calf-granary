@@ -5,6 +5,8 @@ use core::str::FromStr;
 use clap::Args;
 use url::Url;
 
+use crate::pause::Pause;
+
 /// Command-line arguments that say how to upload to a granary server.
 #[derive(Debug, Args)]
 pub(crate) struct Connection {
@@ -17,6 +19,9 @@ pub(crate) struct Connection {
     /// How many uploads run concurrently.
     #[arg(long, default_value_t = 4)]
     jobs: usize,
+    /// When uploads resume after the server ran out of space.
+    #[arg(skip)]
+    pause: Pause,
 }
 
 /// Command-line arguments that name a cache and how to upload to it.
@@ -46,6 +51,11 @@ impl Connection {
     /// The write token.
     pub(crate) fn token(&self) -> &str {
         &self.token
+    }
+
+    /// When uploads resume after the server ran out of space.
+    pub(crate) const fn pause(&self) -> &Pause {
+        &self.pause
     }
 
     /// How many uploads run concurrently, at least one.
@@ -108,6 +118,7 @@ mod tests {
                 server,
                 token: String::new(),
                 jobs: 1,
+                pause: Pause::default(),
             };
             assert_eq!(
                 connection

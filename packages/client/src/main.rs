@@ -2,6 +2,7 @@
 
 mod nix;
 mod nix_push;
+mod pause;
 mod scan;
 mod target;
 mod watch;

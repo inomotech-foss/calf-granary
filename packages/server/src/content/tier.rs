@@ -14,6 +14,7 @@ use object_store::path::Path;
 
 use super::write::{WriteError, discard, upload};
 use super::{Content, new_object_key};
+use crate::store::StoreName;
 
 /// How many chunk IDs one placement query covers.
 const ID_SPAN: i64 = 10_000;
@@ -94,15 +95,21 @@ impl Content {
 
     /// Copies a chunk to its target store and points its row at the copy.
     ///
-    /// Returns the stored bytes moved, or 0 if the chunk changed meanwhile.
+    /// Returns the stored bytes moved, or 0 if the chunk changed meanwhile or
+    /// the target store is full. Such chunks move in a later run.
     async fn move_chunk(&self, pool: &Pool, chunk: MisplacedChunks) -> Result<u64, TierError> {
         let source = self
             .stores
             .get(&chunk.store)
             .ok_or_else(|| TierError::UnknownStore(chunk.store.clone()))?;
+        let target_name = StoreName::try_from(chunk.target.clone())
+            .map_err(|_invalid| TierError::UnknownStore(chunk.target.clone()))?;
+        if self.check_writable(&target_name).is_err() {
+            return Ok(0);
+        }
         let target = self
             .stores
-            .get(&chunk.target)
+            .writer(&chunk.target)
             .ok_or_else(|| TierError::UnknownStore(chunk.target.clone()))?;
         let old_key = Path::from(chunk.object_key.as_str());
         let object = match source.get(&old_key).await {
@@ -111,7 +118,16 @@ impl Content {
             Err(err) => return Err(TierError::Read(err)),
         };
         let new_key = new_object_key().map_err(|_random| TierError::Random)?;
-        let (_, size) = upload(target.as_ref(), &new_key, object.into_stream()).await?;
+        let (_, size) = match upload(target.as_ref(), &new_key, object.into_stream()).await {
+            Ok(uploaded) => uploaded,
+            Err(err) => {
+                let err = self.check_refused(pool, &target_name, err).await;
+                if err.retry_after().is_some() {
+                    return Ok(0);
+                }
+                return Err(err.into());
+            }
+        };
         if i64::try_from(size).ok() != Some(chunk.stored_size) {
             discard(target.as_ref(), &new_key).await;
             return Err(TierError::Size(chunk.object_key));
