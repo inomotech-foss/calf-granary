@@ -354,24 +354,43 @@ fn free_address() -> String {
 }
 
 /// Creates a bucket whose quota refuses every write and returns its name.
-/// Needs the `garage` CLI and `GARAGE_CONFIG`.
 pub(crate) async fn full_bucket() -> String {
+    garage_bucket("full", &[&["--read", "--write"]], &["--max-size", "1"]).await
+}
+
+/// Creates a bucket that the test key may not use and returns its name.
+pub(crate) async fn forbidden_bucket() -> String {
+    garage_bucket("forbidden", &[], &[]).await
+}
+
+/// Creates a bucket with `garage`, allows the test key the given access and
+/// sets the given quotas. Needs the `garage` CLI and `GARAGE_CONFIG`.
+async fn garage_bucket(kind: &str, access: &[&[&str]], quotas: &[&str]) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .subsec_nanos();
     let name = format!(
-        "full-{}-{}-{nanos}",
+        "{kind}-{}-{}-{nanos}",
         process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     );
     let config = env::var("GARAGE_CONFIG").expect("GARAGE_CONFIG locates garage");
     let key = env::var("AWS_ACCESS_KEY_ID").expect("AWS_ACCESS_KEY_ID names the key");
-    for args in [
-        vec!["bucket", "create", &name],
-        vec!["bucket", "allow", "--read", "--write", &name, "--key", &key],
-        vec!["bucket", "set-quotas", "--max-size", "1", &name],
-    ] {
+    let mut commands = vec![vec!["bucket", "create", name.as_str()]];
+    for flags in access {
+        let mut command = vec!["bucket", "allow"];
+        command.extend_from_slice(flags);
+        command.extend(["--key", key.as_str(), name.as_str()]);
+        commands.push(command);
+    }
+    if !quotas.is_empty() {
+        let mut command = vec!["bucket", "set-quotas"];
+        command.extend_from_slice(quotas);
+        command.push(name.as_str());
+        commands.push(command);
+    }
+    for args in commands {
         let output = Command::new("garage")
             .arg("-c")
             .arg(&config)

@@ -1,16 +1,16 @@
-//! Pausing uploads while the server is out of space.
+//! Pausing uploads while the server can't store them.
 
 use core::time::Duration;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use reqwest::Response;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::{Response, StatusCode};
 
 /// How long uploads pause when the server doesn't say.
 const DEFAULT_PAUSE: Duration = Duration::from_mins(5);
 
-/// When uploads resume after the server answered `507 Insufficient Storage`.
+/// When uploads resume after the server asked the client to pause.
 #[derive(Debug, Default)]
 pub(crate) struct Pause(Mutex<Option<Instant>>);
 
@@ -21,6 +21,17 @@ impl Pause {
         until
             .checked_duration_since(Instant::now())
             .filter(|left| !left.is_zero())
+    }
+
+    /// Whether a response asks the client to pause uploads: `507
+    /// Insufficient Storage`, or `503 Service Unavailable` with a
+    /// `Retry-After` header.
+    pub(crate) fn requested(response: &Response) -> bool {
+        match response.status() {
+            StatusCode::INSUFFICIENT_STORAGE => true,
+            StatusCode::SERVICE_UNAVAILABLE => response.headers().contains_key(RETRY_AFTER),
+            _ => false,
+        }
     }
 
     /// Pauses uploads for the `Retry-After` of a response.
@@ -44,7 +55,7 @@ impl Pause {
         if until.is_none_or(|until| until <= now) {
             tracing::warn!(
                 seconds = pause.as_secs(),
-                "the server is out of space, pausing uploads"
+                "the server can't store uploads right now, pausing uploads"
             );
         }
         *until = now.checked_add(pause);

@@ -1,17 +1,18 @@
 //! Storage classes: the buckets that hold chunk objects.
 
+mod pause;
+
 use core::borrow::Borrow;
 use core::fmt;
-use core::time::Duration;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Instant;
 
 use object_store::ObjectStore;
 use serde::Deserialize;
 
-/// How long writes to a store pause after it refused one.
-const WRITE_PAUSE: Duration = Duration::from_mins(5);
+use self::pause::WriteHealth;
+pub(crate) use self::pause::{Pause, PauseReason};
 
 /// The name of a store.
 ///
@@ -73,13 +74,13 @@ pub(crate) struct Store {
     writes: Arc<dyn ObjectStore>,
     /// The size that eviction keeps the referenced content under.
     max_size: Option<u64>,
-    /// When writes resume after the bucket refused one.
-    paused_until: Mutex<Option<Instant>>,
+    /// Whether writes work, and when paused writes resume.
+    health: WriteHealth,
 }
 
 impl Store {
     /// Wraps the clients for the bucket.
-    pub(crate) const fn new(
+    pub(crate) fn new(
         objects: Arc<dyn ObjectStore>,
         writes: Arc<dyn ObjectStore>,
         max_size: Option<u64>,
@@ -88,28 +89,8 @@ impl Store {
             objects,
             writes,
             max_size,
-            paused_until: Mutex::new(None),
+            health: WriteHealth::default(),
         }
-    }
-
-    /// How long writes stay paused, if they are.
-    fn paused(&self, now: Instant) -> Option<Duration> {
-        let until = (*self
-            .paused_until
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner))?;
-        until
-            .checked_duration_since(now)
-            .filter(|left| !left.is_zero())
-    }
-
-    /// Pauses writes and returns for how long.
-    fn pause(&self, now: Instant) -> Duration {
-        *self
-            .paused_until
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = now.checked_add(WRITE_PAUSE);
-        WRITE_PAUSE
     }
 }
 
@@ -138,18 +119,27 @@ impl Stores {
         self.0.iter().map(|(name, store)| (name, &store.objects))
     }
 
-    /// The time left until writes to the store resume, if they are paused.
-    pub(crate) fn paused(&self, name: &str) -> Option<Duration> {
-        self.0.get(name)?.paused(Instant::now())
+    /// The current pause of the writes to the store, if they are paused.
+    pub(crate) fn paused(&self, name: &str) -> Option<Pause> {
+        self.0.get(name)?.health.paused(Instant::now())
     }
 
-    /// Pauses writes to the store after its bucket refused one.
-    ///
-    /// Returns the length of the pause.
-    pub(crate) fn pause(&self, name: &str) -> Duration {
-        self.0
-            .get(name)
-            .map_or(WRITE_PAUSE, |store| store.pause(Instant::now()))
+    /// Pauses writes to the store.
+    pub(crate) fn pause(&self, name: &str, reason: PauseReason) -> Option<Pause> {
+        Some(self.0.get(name)?.health.pause(Instant::now(), reason))
+    }
+
+    /// Counts a failed write to the store. Returns whether enough writes
+    /// failed in a row that writes should pause.
+    pub(crate) fn write_failed(&self, name: &str) -> bool {
+        self.0.get(name).is_some_and(|store| store.health.failed())
+    }
+
+    /// Counts a write to the store that worked.
+    pub(crate) fn write_succeeded(&self, name: &str) {
+        if let Some(store) = self.0.get(name) {
+            store.health.succeeded();
+        }
     }
 
     /// Returns every store that has a maximum size with that size.
@@ -157,35 +147,5 @@ impl Stores {
         self.0
             .iter()
             .filter_map(|(name, store)| Some((name, store.max_size?)))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use object_store::memory::InMemory;
-
-    use super::*;
-
-    #[test]
-    fn pauses_writes_for_a_while() {
-        let objects: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
-        let store = Store::new(Arc::clone(&objects), objects, None);
-        let now = Instant::now();
-        assert_eq!(store.paused(now), None, "writes start unpaused");
-        assert_eq!(
-            store.pause(now),
-            WRITE_PAUSE,
-            "the pause has a fixed length"
-        );
-        assert_eq!(
-            store.paused(now + Duration::from_mins(1)),
-            Some(Duration::from_mins(4)),
-            "the rest of the pause is reported"
-        );
-        assert_eq!(
-            store.paused(now + WRITE_PAUSE),
-            None,
-            "writes resume after the pause"
-        );
     }
 }

@@ -121,8 +121,8 @@ impl Content {
         let (_, size) = match upload(target.as_ref(), &new_key, object.into_stream()).await {
             Ok(uploaded) => uploaded,
             Err(err) => {
-                let err = self.check_refused(pool, &target_name, err).await;
-                if err.retry_after().is_some() {
+                let err = self.check_failed(pool, &target_name, err).await;
+                if err.pause().is_some() {
                     return Ok(0);
                 }
                 return Err(err.into());
@@ -142,6 +142,7 @@ impl Content {
                 &chunk.object_key.as_str(),
             )
             .await;
+        self.stores.write_succeeded(&chunk.target);
         match updated {
             Ok(1) => Ok(size),
             Ok(_) => {

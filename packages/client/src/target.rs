@@ -19,7 +19,7 @@ pub(crate) struct Connection {
     /// How many uploads run concurrently.
     #[arg(long, default_value_t = 4)]
     jobs: usize,
-    /// When uploads resume after the server ran out of space.
+    /// When uploads resume after the server paused them.
     #[arg(skip)]
     pause: Pause,
 }
@@ -53,7 +53,7 @@ impl Connection {
         &self.token
     }
 
-    /// When uploads resume after the server ran out of space.
+    /// When uploads resume after the server paused them.
     pub(crate) const fn pause(&self) -> &Pause {
         &self.pause
     }

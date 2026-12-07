@@ -5,7 +5,6 @@ mod metrics;
 mod nix;
 
 use core::error::Error;
-use core::time::Duration;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -27,6 +26,7 @@ use super::credential;
 use crate::access::{AccessLog, Accessed};
 use crate::cache::{Cache, Caches, Hit, ObjectKey, Protocol, PutError, Stored};
 use crate::content::{Content, Encoding, WriteError};
+use crate::store::{Pause, PauseReason};
 use crate::token::{Grant, TokenKey};
 
 /// The most keys one missing-keys request may ask about.
@@ -327,9 +327,9 @@ async fn put_object(
             state.metrics.upload(found.name(), Upload::Existing);
             StatusCode::NO_CONTENT.into_response()
         }
-        Err(PutError::Write(err)) if let Some(retry_after) = err.retry_after() => {
+        Err(PutError::Write(err)) if let Some(pause) = err.pause() => {
             state.metrics.upload(found.name(), Upload::Refused);
-            insufficient_storage(retry_after)
+            paused(pause)
         }
         Err(err @ PutError::Write(WriteError::Body(_))) => {
             state.metrics.upload(found.name(), Upload::Aborted);
@@ -354,15 +354,18 @@ async fn put_object(
     }
 }
 
-/// Answers `507 Insufficient Storage` with the seconds until writes resume,
-/// so that clients stop uploading until then.
-pub(super) fn insufficient_storage(retry_after: Duration) -> Response {
-    let seconds = retry_after.as_secs().max(1);
-    (
-        StatusCode::INSUFFICIENT_STORAGE,
-        [(RETRY_AFTER, seconds.to_string())],
-    )
-        .into_response()
+/// Answers that writes are paused, with the seconds until they resume so
+/// that clients stop uploading until then.
+///
+/// A full bucket answers `507 Insufficient Storage`, failing writes answer
+/// `503 Service Unavailable`.
+pub(super) fn paused(pause: Pause) -> Response {
+    let status = match pause.reason {
+        PauseReason::Full => StatusCode::INSUFFICIENT_STORAGE,
+        PauseReason::Failing => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    let seconds = pause.retry_after.as_secs().max(1);
+    (status, [(RETRY_AFTER, seconds.to_string())]).into_response()
 }
 
 /// Answers which keys neither a files cache nor its fallback has.

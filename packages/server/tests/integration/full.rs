@@ -1,4 +1,5 @@
-//! Writing to a bucket that refuses writes because it is full.
+//! Writing to a bucket that refuses writes because it is full or keeps
+//! failing.
 
 use std::fs;
 
@@ -6,7 +7,7 @@ use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, RETRY_AFTER};
 use tokio::process::Command;
 
-use crate::harness::{Server, Stack, client_bin, full_bucket, text};
+use crate::harness::{Server, Stack, client_bin, forbidden_bucket, full_bucket, text};
 
 /// A name that the client uploads as sstate.
 const SSTATE: &str =
@@ -100,7 +101,7 @@ async fn the_client_pauses_when_the_server_is_full() {
         "the client pauses once: {log}"
     );
     assert!(
-        log.contains("the server is out of space"),
+        log.contains("the server paused uploads"),
         "the client names the cause: {log}"
     );
     assert!(
@@ -180,4 +181,52 @@ public = true
         .unwrap()
         .get(0);
     assert_eq!(requested, 1, "the refusal requests an eviction");
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres and object storage"]
+async fn pauses_writes_that_keep_failing() {
+    let bucket = forbidden_bucket().await;
+    let stack = Stack::new(&format!(
+        "[stores.denied]\nbucket = \"{bucket}\"\nprefix = \"$prefix\"\n\n[caches.main]\nstore = \
+         \"denied\"\npublic = true\n"
+    ))
+    .await;
+    stack.migrate().await;
+    let server = stack.serve().await;
+    let token = stack.token(&["main"]).await;
+    let put = async |path: &str| {
+        server
+            .http()
+            .put(server.url(path))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(path.as_bytes().to_vec())
+            .send()
+            .await
+            .unwrap()
+    };
+
+    for path in ["main/first", "main/second"] {
+        assert_eq!(
+            put(path).await.status(),
+            StatusCode::BAD_GATEWAY,
+            "a single failure is reported as it is"
+        );
+    }
+    let tripped = put("main/third").await;
+    assert_eq!(
+        tripped.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "the third failure in a row pauses writes"
+    );
+    assert!(
+        tripped.headers().contains_key(RETRY_AFTER),
+        "the client learns when to retry"
+    );
+    assert_eq!(
+        put("main/fourth").await.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "writes stay paused"
+    );
+    assert!(server.stop().await.success(), "serve stops cleanly");
 }

@@ -12,6 +12,7 @@ use tokio_util::io::ReaderStream;
 use url::Url;
 
 use crate::nix::{self, Closure, NixError, PathInfo, Systems};
+use crate::pause::Pause;
 use crate::target::{Connection, Target};
 
 /// How many store paths one missing-paths request checks.
@@ -148,7 +149,7 @@ impl Uploader<'_> {
         match response.status() {
             StatusCode::CREATED => tracing::info!(path, "uploaded"),
             StatusCode::NO_CONTENT => tracing::info!(path, "already cached"),
-            StatusCode::INSUFFICIENT_STORAGE => {
+            _ if Pause::requested(&response) => {
                 self.connection.pause().start(&response);
                 return Err(PushError::Paused);
             }
@@ -181,8 +182,8 @@ pub(crate) enum PushError {
     /// Nix failed.
     #[error(transparent)]
     Nix(#[from] NixError),
-    /// The server is out of space, so uploads are paused.
-    #[error("the server is out of space")]
+    /// The server can't store uploads right now, so they are paused.
+    #[error("the server paused uploads")]
     Paused,
     /// The cache rejected an upload.
     #[error("the cache rejected {path} with {status}")]

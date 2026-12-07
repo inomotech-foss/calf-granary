@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::metrics::{Lookup, Upload};
-use super::{Objects, insufficient_storage};
+use super::{Objects, paused};
 use crate::access::Accessed;
 use crate::cache::{
     Cache, NarCompression, NixCache, NixPutError, ObjectKey, Protocol, PutError, Stored,
@@ -372,9 +372,9 @@ pub(super) async fn put(state: &Objects, cache: &Cache, key: &str, body: Body) -
             state.metrics.upload(name, Upload::Existing);
             StatusCode::NO_CONTENT.into_response()
         }
-        Err(NixPutError::Write(err)) if let Some(retry_after) = err.retry_after() => {
+        Err(NixPutError::Write(err)) if let Some(pause) = err.pause() => {
             state.metrics.upload(name, Upload::Refused);
-            insufficient_storage(retry_after)
+            paused(pause)
         }
         Err(
             err @ (NixPutError::Mismatch
@@ -413,9 +413,9 @@ async fn put_file(state: &Objects, cache: &Cache, object: &ObjectKey, body: Body
     {
         Ok(Stored::New { size: _ }) => StatusCode::CREATED.into_response(),
         Ok(Stored::Existing) => StatusCode::NO_CONTENT.into_response(),
-        Err(PutError::Write(err)) if let Some(retry_after) = err.retry_after() => {
+        Err(PutError::Write(err)) if let Some(pause) = err.pause() => {
             state.metrics.upload(name, Upload::Refused);
-            insufficient_storage(retry_after)
+            paused(pause)
         }
         Err(err) => {
             tracing::error!(
@@ -472,9 +472,9 @@ pub(super) async fn upload(
             state.metrics.upload(found.name(), Upload::Existing);
             StatusCode::NO_CONTENT.into_response()
         }
-        Err(NixPutError::Write(err)) if let Some(retry_after) = err.retry_after() => {
+        Err(NixPutError::Write(err)) if let Some(pause) = err.pause() => {
             state.metrics.upload(found.name(), Upload::Refused);
-            insufficient_storage(retry_after)
+            paused(pause)
         }
         Err(err @ (NixPutError::Mismatch | NixPutError::Write(WriteError::Body(_)))) => {
             state.metrics.upload(found.name(), Upload::Aborted);

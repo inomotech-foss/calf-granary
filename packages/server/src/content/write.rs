@@ -32,9 +32,20 @@ use crate::tasks::TaskKind;
 /// in one request.
 const PART_SIZE: usize = 8 * 1024 * 1024;
 
-/// Text in object storage errors that means the bucket can't take more:
-/// quota errors, a full disk (`XMinioStorageFull`) and HTTP 507.
-const FULL_MARKERS: [&str; 3] = ["quota", "storagefull", "507 insufficient storage"];
+/// Text in object storage errors that means the bucket can't take more.
+///
+/// - `QuotaExceeded` from Ceph and `MinIO`
+/// - "quota is reached" from Garage
+/// - `XMinioStorageFull` for a full disk
+/// - HTTP 507
+///
+/// The errors include the bucket name, so the markers are whole phrases.
+const FULL_MARKERS: [&str; 4] = [
+    "quotaexceeded",
+    "quota is reached",
+    "storagefull",
+    "507 insufficient storage",
+];
 
 /// How many parts of one object are uploaded concurrently.
 const PART_CONCURRENCY: usize = 4;
@@ -564,6 +575,8 @@ mod tests {
         let passing = [
             "Server returned non-2xx status code: 403 Forbidden: \
              <Error><Code>SignatureDoesNotMatch</Code></Error>",
+            "Server returned non-2xx status code: 500 Internal Server Error: \
+             <Error><Code>InternalError</Code><BucketName>ci-quota</BucketName></Error>",
             "error sending request",
         ];
         for text in passing {

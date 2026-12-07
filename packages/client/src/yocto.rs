@@ -16,6 +16,7 @@ use tokio::task;
 use tokio_util::io::ReaderStream;
 use url::Url;
 
+use crate::pause::Pause;
 use crate::scan::{self, Scanner};
 use crate::target::{Connection, Target};
 
@@ -131,8 +132,8 @@ pub(crate) enum FilesError {
         #[source]
         source: io::Error,
     },
-    /// The server is out of space, so uploads are paused.
-    #[error("the server is out of space")]
+    /// The server can't store uploads right now, so they are paused.
+    #[error("the server paused uploads")]
     Paused,
     /// The cache rejected an upload.
     #[error("the cache rejected {key} with {status}")]
@@ -280,7 +281,7 @@ async fn upload(
     match response.status() {
         StatusCode::CREATED => tracing::info!(key, "uploaded"),
         StatusCode::NO_CONTENT => tracing::info!(key, "already cached"),
-        StatusCode::INSUFFICIENT_STORAGE => {
+        _ if Pause::requested(&response) => {
             connection.pause().start(&response);
             return Err(FilesError::Paused);
         }
