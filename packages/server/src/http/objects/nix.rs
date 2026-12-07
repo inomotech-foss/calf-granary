@@ -175,6 +175,10 @@ async fn nar_file(
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
+    state.access.record(Accessed {
+        cache: hit.cache.clone(),
+        key: object,
+    });
     let content_type = HeaderValue::from_static("application/x-nix-nar");
     if head {
         return ([(CONTENT_TYPE, content_type)], ()).into_response();
