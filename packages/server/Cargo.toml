@@ -21,6 +21,7 @@ chrono = { workspace = true, features = ["clock"] }
 deadpool-postgres = { workspace = true, features = ["rt_tokio_1"] }
 fastcdc = { workspace = true }
 futures = { workspace = true }
+http-body = { workspace = true }
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["service", "tokio"] }
 jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
@@ -70,7 +71,7 @@ workspace = true
 features = ["ansi", "env-filter", "fmt", "registry", "std"]
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["io-util", "process"] }
 
 [lints]
 workspace = true

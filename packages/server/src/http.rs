@@ -1,5 +1,6 @@
 //! HTTP routes.
 
+mod drain;
 mod health;
 mod objects;
 mod observe;
@@ -49,7 +50,10 @@ pub(crate) fn router(
             RequestMetrics::new(),
             observe::observe,
         ));
-    Router::new().merge(health::router(pool)).merge(observed)
+    Router::new()
+        .merge(health::router(pool))
+        .merge(observed)
+        .layer(middleware::map_request(drain::drain_unread))
 }
 
 /// Returns the bearer token from the `Authorization` header.

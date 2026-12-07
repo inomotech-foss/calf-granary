@@ -235,6 +235,7 @@ dependencies = [
  "deadpool-postgres",
  "fastcdc",
  "futures",
+ "http-body",
  "hyper",
  "hyper-util",
  "jsonwebtoken",
