@@ -177,10 +177,9 @@ async fn nar_file(
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
-    state.access.record(Accessed {
-        cache: hit.cache.clone(),
-        key: object,
-    });
+    state
+        .access
+        .record(Accessed::new(hit.cache.clone(), object, hit.created_at));
     let content_type = HeaderValue::from_static("application/x-nix-nar");
     if head {
         return ([(CONTENT_TYPE, content_type)], ()).into_response();
@@ -236,10 +235,11 @@ async fn narinfo(
                 Lookup::Fallback
             };
             state.metrics.lookup(name, lookup);
-            state.access.record(Accessed {
-                cache: hit.cache.clone(),
-                key: ObjectKey::from(&hash),
-            });
+            state.access.record(Accessed::new(
+                hit.cache.clone(),
+                ObjectKey::from(&hash),
+                hit.created_at,
+            ));
             let mut text = String::with_capacity(NARINFO_CAPACITY);
             let info = NarInfo {
                 path: &hit.info,
@@ -281,10 +281,9 @@ async fn nar(state: &Objects, cache: &Cache, hash: &StorePathHash, head: bool) -
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
     };
-    state.access.record(Accessed {
-        cache: hit.cache.clone(),
-        key,
-    });
+    state
+        .access
+        .record(Accessed::new(hit.cache.clone(), key, hit.created_at));
     let mut headers = HeaderMap::new();
     headers.insert(
         CONTENT_TYPE,

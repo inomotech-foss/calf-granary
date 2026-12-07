@@ -18,6 +18,7 @@ SELECT
     nix_path.system,
     nix_path.ca,
     entry.blob_id,
+    entry.created_at,
     blob.hash,
     blob.size,
     blob_zstd_size(blob.id) AS file_size

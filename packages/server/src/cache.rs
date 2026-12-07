@@ -248,6 +248,9 @@ pub(crate) struct Cache {
     fallback: Option<Arc<Self>>,
     /// Whether anyone may read the cache without a token.
     public: bool,
+    /// How long entries that were never read again are kept after they were
+    /// written.
+    probation: Option<Duration>,
 }
 
 impl Cache {
@@ -270,7 +273,15 @@ impl Cache {
             role,
             fallback,
             public: false,
+            probation: None,
         }
+    }
+
+    /// Deletes entries that weren't read again within `probation` after
+    /// they were written.
+    pub(crate) const fn with_probation(mut self, probation: Duration) -> Self {
+        self.probation = Some(probation);
+        self
     }
 
     /// Lets anyone read the cache without a token.
@@ -415,26 +426,35 @@ impl Cache {
         })
     }
 
-    /// Deletes entries that weren't read or written within the retention.
+    /// Deletes entries that weren't read or written within the retention,
+    /// and entries on probation that weren't read again in time.
     ///
-    /// Returns `None` for caches without a retention.
+    /// Returns `None` for caches that keep their entries.
     pub(crate) async fn expire(
         &self,
         client: &Client,
         now: DateTime<Utc>,
     ) -> Result<Option<u64>, ExpireError> {
-        let Some(retention) = self.retention else {
-            return Ok(None);
+        let before = |duration: Duration| {
+            TimeDelta::from_std(duration)
+                .ok()
+                .and_then(|duration| now.checked_sub_signed(duration))
+                .map(|cutoff| cutoff.fixed_offset())
+                .ok_or(ExpireError::Retention)
         };
-        let cutoff = TimeDelta::from_std(retention)
-            .ok()
-            .and_then(|retention| now.checked_sub_signed(retention))
-            .ok_or(ExpireError::Retention)?;
+        let cutoff = self.retention.map(before).transpose()?;
+        let probation_cutoff = self.probation.map(before).transpose()?;
+        if cutoff.is_none() && probation_cutoff.is_none() {
+            return Ok(None);
+        }
         if matches!(self.protocol, Protocol::Hashserv) {
-            return Ok(Some(self.expire_unihashes(client, cutoff).await?));
+            let Some(cutoff) = cutoff else {
+                return Ok(None);
+            };
+            return Ok(Some(self.expire_unihashes(client, cutoff.to_utc()).await?));
         }
         let expired = expire_entries()
-            .bind(client, &self.name.as_ref(), &cutoff.fixed_offset())
+            .bind(client, &self.name.as_ref(), &cutoff, &probation_cutoff)
             .await?;
         Ok(Some(expired))
     }
@@ -479,8 +499,8 @@ pub(crate) enum ExpireError {
     /// Deleting the entries failed.
     #[error("failed to delete the expired entries")]
     Database(#[from] tokio_postgres::Error),
-    /// The retention exceeds the range of a timestamp.
-    #[error("the retention is too long")]
+    /// The retention or probation exceeds the range of a timestamp.
+    #[error("the retention or probation is too long")]
     Retention,
 }
 

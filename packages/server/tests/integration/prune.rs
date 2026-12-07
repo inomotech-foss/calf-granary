@@ -321,6 +321,241 @@ public = true
 
 #[tokio::test]
 #[ignore = "needs Postgres and object storage"]
+async fn expires_entries_on_probation() {
+    let stack = Stack::new(
+        r#"
+[caches.main]
+store = "test"
+probation = "1h"
+public = true
+"#,
+    )
+    .await;
+    stack.migrate().await;
+    let server = stack.serve().await;
+    let token = stack.token(&["main"]).await;
+    for (path, body) in [
+        ("main/reused", "reused"),
+        ("main/copy", "reused"),
+        ("main/unused", "unused"),
+    ] {
+        let status = server
+            .http()
+            .put(server.url(path))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(body)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::CREATED, "{path} is stored");
+    }
+    stack
+        .database()
+        .await
+        .execute(
+            "UPDATE entry SET created_at = now() - interval '2 hours'",
+            &[],
+        )
+        .await
+        .unwrap();
+    let read = server
+        .http()
+        .get(server.url("main/reused"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::OK, "the object is read");
+    assert!(server.stop().await.success(), "serve records the read");
+
+    let output = stack.run(&["prune"]).await;
+    assert!(output.status.success(), "prune failed: {}", text(&output));
+
+    let restarted = stack.serve().await;
+    let cases = [
+        (
+            "main/reused",
+            StatusCode::OK,
+            "an object read an hour after its upload is kept",
+        ),
+        (
+            "main/copy",
+            StatusCode::OK,
+            "an unread object with the content of a promoted one is kept",
+        ),
+        (
+            "main/unused",
+            StatusCode::NOT_FOUND,
+            "an object that wasn't read again expires",
+        ),
+    ];
+    for (path, expected, reason) in cases {
+        let status = restarted
+            .http()
+            .head(restarted.url(path))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, expected, "{reason}");
+    }
+    assert!(restarted.stop().await.success(), "serve stops cleanly");
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres and object storage"]
+async fn evicts_entries_on_probation_first() {
+    let stack = Stack::new(
+        r#"
+collection_grace = "1s"
+
+[stores.test]
+bucket = "$bucket"
+prefix = "$prefix"
+max_size = "100B"
+
+[caches.main]
+store = "test"
+public = true
+"#,
+    )
+    .await;
+    stack.migrate().await;
+    let server = stack.serve().await;
+    let token = stack.token(&["main"]).await;
+    for path in ["main/old", "main/new"] {
+        let status = server
+            .http()
+            .put(server.url(path))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(format!("{path:-<60}"))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::CREATED, "{path} is stored");
+    }
+    assert!(server.stop().await.success(), "serve stops cleanly");
+    stack
+        .database()
+        .await
+        .execute("UPDATE entry SET promoted = true WHERE key = 'old'", &[])
+        .await
+        .unwrap();
+    time::sleep(Duration::from_secs(2)).await;
+
+    let output = stack.run(&["evict"]).await;
+    assert!(output.status.success(), "evict failed: {}", text(&output));
+
+    let restarted = stack.serve().await;
+    let cases = [
+        (
+            "main/old",
+            StatusCode::OK,
+            "the promoted object is kept although it is older",
+        ),
+        (
+            "main/new",
+            StatusCode::NOT_FOUND,
+            "the object on probation is evicted",
+        ),
+    ];
+    for (path, expected, reason) in cases {
+        let status = restarted
+            .http()
+            .head(restarted.url(path))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, expected, "{reason}");
+    }
+    assert!(restarted.stop().await.success(), "serve stops cleanly");
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres and object storage"]
+async fn evicts_whole_blobs() {
+    let stack = Stack::new(
+        r#"
+collection_grace = "1s"
+
+[stores.test]
+bucket = "$bucket"
+prefix = "$prefix"
+max_size = "100B"
+
+[caches.main]
+store = "test"
+public = true
+"#,
+    )
+    .await;
+    stack.migrate().await;
+    let server = stack.serve().await;
+    let token = stack.token(&["main"]).await;
+    let shared = "s".repeat(60);
+    let other = "o".repeat(60);
+    for (path, body) in [
+        ("main/promoted", &shared),
+        ("main/copy", &shared),
+        ("main/old", &other),
+    ] {
+        let status = server
+            .http()
+            .put(server.url(path))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(body.clone())
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::CREATED, "{path} is stored");
+    }
+    assert!(server.stop().await.success(), "serve stops cleanly");
+    stack
+        .database()
+        .await
+        .batch_execute(
+            "UPDATE entry SET promoted = key <> 'copy'; UPDATE entry SET accessed_at = now() - \
+             interval '1 day' WHERE key = 'old'",
+        )
+        .await
+        .unwrap();
+    time::sleep(Duration::from_secs(2)).await;
+
+    let output = stack.run(&["evict"]).await;
+    assert!(output.status.success(), "evict failed: {}", text(&output));
+
+    let restarted = stack.serve().await;
+    let cases = [
+        ("main/promoted", StatusCode::OK, "the recent object is kept"),
+        (
+            "main/copy",
+            StatusCode::OK,
+            "an unpromoted object that shares a promoted blob is kept",
+        ),
+        (
+            "main/old",
+            StatusCode::NOT_FOUND,
+            "the least recently used blob is evicted",
+        ),
+    ];
+    for (path, expected, reason) in cases {
+        let status = restarted
+            .http()
+            .head(restarted.url(path))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, expected, "{reason}");
+    }
+    assert!(restarted.stop().await.success(), "serve stops cleanly");
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres and object storage"]
 async fn keeps_stores_within_their_maximum_size() {
     let stack = Stack::new(
         r#"

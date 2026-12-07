@@ -54,6 +54,10 @@ const WRITE_RETRY: RetryConfig = RetryConfig {
     retry_timeout: Duration::from_secs(30),
 };
 
+/// The shortest probation. Reads promote entries only an hour after they
+/// were written.
+const MIN_PROBATION: Duration = Duration::from_hours(1);
+
 /// How long fetching an issuer's keys may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -330,6 +334,13 @@ struct CacheConfig {
     priority: Option<u32>,
     /// How long entries are kept after they were last read or written.
     retention: Option<ConfigDuration>,
+    /// How long new entries are kept unless they are read again at least an
+    /// hour after they were written. Entries that were read again are kept
+    /// for the retention. Eviction deletes entries on probation first.
+    ///
+    /// Entries expire when `prune` runs, so set `tasks.prune` to check more
+    /// often. At least 1h, and not for hashserv caches.
+    probation: Option<ConfigDuration>,
     /// The cache to read from when an entry is missing.
     fallback: Option<CacheName>,
     /// Whether anyone may read the cache without a token, such as CI jobs
@@ -361,6 +372,19 @@ impl CacheConfig {
                 });
             }
         };
+        if self
+            .probation
+            .is_some_and(|probation| Duration::from(probation) < MIN_PROBATION)
+        {
+            return Err(ConfigError::ShortProbation {
+                cache: name.clone(),
+            });
+        }
+        if self.probation.is_some() && self.protocol == ProtocolName::Hashserv {
+            return Err(ConfigError::Probation {
+                cache: name.clone(),
+            });
+        }
         if let Some(fallback) = &fallback
             && fallback.protocol().name() != self.protocol
         {
@@ -378,6 +402,10 @@ impl CacheConfig {
             self.role.clone(),
             fallback,
         );
+        let cache = match self.probation {
+            Some(probation) => cache.with_probation(probation.into()),
+            None => cache,
+        };
         Ok(if self.public {
             cache.with_public_reads()
         } else {
@@ -424,6 +452,18 @@ pub(crate) enum ConfigError {
     /// A task period is zero.
     #[error("task periods must be longer than zero")]
     Period,
+    /// A probation is too short for any entry to be promoted.
+    #[error("cache {cache}: probation must be at least 1h")]
+    ShortProbation {
+        /// The cache.
+        cache: CacheName,
+    },
+    /// A hashserv cache has a probation.
+    #[error("cache {cache}: probation doesn't apply to hashserv caches")]
+    Probation {
+        /// The cache.
+        cache: CacheName,
+    },
     /// The file isn't valid.
     #[error("failed to parse {}", path.display())]
     Parse {
@@ -521,6 +561,21 @@ mod tests {
             "a prefix within the chunks"
         );
         assert!(!root.contains(&store("other", None)), "another bucket");
+    }
+
+    #[test]
+    fn rejects_short_probations() {
+        let config: Config = toml::from_str(
+            "[stores.s]\nbucket = \"b\"\n[caches.main]\nstore = \"s\"\nprobation = \"30m\"",
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                config.caches(),
+                Err(ConfigError::ShortProbation { cache: _ })
+            ),
+            "no entry could be promoted"
+        );
     }
 
     #[test]

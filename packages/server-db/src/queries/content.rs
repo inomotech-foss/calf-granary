@@ -47,7 +47,8 @@ pub struct RecordEntryAccessesParams<
 #[derive(Debug)]
 pub struct ExpireEntriesParams<T1: crate::StringSql> {
     pub cache: T1,
-    pub cutoff: chrono::DateTime<chrono::FixedOffset>,
+    pub cutoff: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub probation_cutoff: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct DeletingChunksParams {
@@ -1541,8 +1542,9 @@ impl BlobChunksStmt {
 pub struct RecordEntryAccessesStmt(&'static str, Option<tokio_postgres::Statement>);
 pub fn record_entry_accesses() -> RecordEntryAccessesStmt {
     RecordEntryAccessesStmt(
-        "UPDATE entry SET accessed_at = greatest(accessed_at, now()) FROM unnest($1::text[]) AS \
-         accessed (key) WHERE entry.cache = $2::text AND entry.key = accessed.key",
+        "UPDATE entry SET accessed_at = greatest(accessed_at, now()), promoted = promoted OR \
+         created_at <= now() - interval '1 hour' FROM unnest($1::text[]) AS accessed (key) WHERE \
+         entry.cache = $2::text AND entry.key = accessed.key",
         None,
     )
 }
@@ -1602,7 +1604,9 @@ impl<
 pub struct ExpireEntriesStmt(&'static str, Option<tokio_postgres::Statement>);
 pub fn expire_entries() -> ExpireEntriesStmt {
     ExpireEntriesStmt(
-        "DELETE FROM entry WHERE cache = $1::text AND accessed_at < $2::timestamptz",
+        "DELETE FROM entry WHERE cache = $1::text AND ( accessed_at < $2::timestamptz OR ( NOT \
+         promoted AND created_at < $3::timestamptz AND NOT EXISTS ( SELECT FROM entry AS other \
+         WHERE other.blob_id = entry.blob_id AND other.promoted ) ) )",
         None,
     )
 }
@@ -1618,9 +1622,12 @@ impl ExpireEntriesStmt {
         &'s self,
         client: &'c C,
         cache: &'a T1,
-        cutoff: &'a chrono::DateTime<chrono::FixedOffset>,
+        cutoff: &'a Option<chrono::DateTime<chrono::FixedOffset>>,
+        probation_cutoff: &'a Option<chrono::DateTime<chrono::FixedOffset>>,
     ) -> Result<u64, tokio_postgres::Error> {
-        client.execute(self.0, &[cache, cutoff]).await
+        client
+            .execute(self.0, &[cache, cutoff, probation_cutoff])
+            .await
     }
 }
 impl<'a, C: GenericClient + Send + Sync, T1: crate::StringSql>
@@ -1642,7 +1649,12 @@ impl<'a, C: GenericClient + Send + Sync, T1: crate::StringSql>
     ) -> std::pin::Pin<
         Box<dyn futures::Future<Output = Result<u64, tokio_postgres::Error>> + Send + 'a>,
     > {
-        Box::pin(self.bind(client, &params.cache, &params.cutoff))
+        Box::pin(self.bind(
+            client,
+            &params.cache,
+            &params.cutoff,
+            &params.probation_cutoff,
+        ))
     }
 }
 pub struct DeleteOrphanBlobsStmt(&'static str, Option<tokio_postgres::Statement>);
@@ -2295,11 +2307,12 @@ pub fn evict_entries() -> EvictEntriesStmt {
         "WITH blob_size AS ( SELECT blob_chunk.blob_id, sum(chunk.stored_size) AS bytes FROM \
          blob_chunk JOIN chunk ON chunk.id = blob_chunk.chunk_id WHERE chunk.store = $1::text AND \
          chunk.state = 'valid' GROUP BY blob_chunk.blob_id ), candidate AS ( SELECT \
-         blob_size.blob_id, blob_size.bytes, max(entry.accessed_at) AS accessed_at FROM blob_size \
-         JOIN entry ON entry.blob_id = blob_size.blob_id GROUP BY blob_size.blob_id, \
-         blob_size.bytes ), ranked AS ( SELECT blob_id, sum(bytes) OVER (ORDER BY accessed_at, \
-         blob_id) - bytes AS before FROM candidate ) DELETE FROM entry USING ranked WHERE \
-         entry.blob_id = ranked.blob_id AND ranked.before < $2::bigint",
+         blob_size.blob_id, blob_size.bytes, bool_or(entry.promoted) AS promoted, \
+         max(entry.accessed_at) AS accessed_at FROM blob_size JOIN entry ON entry.blob_id = \
+         blob_size.blob_id GROUP BY blob_size.blob_id, blob_size.bytes ), ranked AS ( SELECT \
+         blob_id, sum(bytes) OVER (ORDER BY promoted, accessed_at, blob_id) - bytes AS before \
+         FROM candidate ) DELETE FROM entry USING ranked WHERE entry.blob_id = ranked.blob_id AND \
+         ranked.before < $2::bigint",
         None,
     )
 }

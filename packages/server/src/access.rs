@@ -2,7 +2,8 @@
 //!
 //! Reads are collected in memory and written to Postgres about once a minute.
 //! An object that was written recently isn't written again, because retention
-//! is measured in days.
+//! is measured in days. Reads of entries younger than an hour don't count as
+//! written, since only a later read promotes an entry off probation.
 
 use core::error::Error;
 use core::time::Duration;
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use calf_granary_server_db::queries::content::record_entry_accesses;
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use deadpool_postgres::{Pool, PoolError};
 use tokio::sync::oneshot;
 use tokio::time::{self, MissedTickBehavior};
@@ -23,6 +25,9 @@ const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 /// How long an object isn't written again after it was written.
 const RECORD_INTERVAL: Duration = Duration::from_hours(1);
 
+/// The age from which a read promotes an entry, as in `record_entry_accesses`.
+const PROMOTION_AGE: TimeDelta = TimeDelta::hours(1);
+
 /// The most keys written by one query.
 const BATCH_SIZE: usize = 1000;
 
@@ -30,9 +35,22 @@ const BATCH_SIZE: usize = 1000;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Accessed {
     /// The cache of the entry.
-    pub(crate) cache: CacheName,
+    cache: CacheName,
     /// The key of the entry.
-    pub(crate) key: ObjectKey,
+    key: ObjectKey,
+    /// Whether the entry was too young for the read to promote it.
+    young: bool,
+}
+
+impl Accessed {
+    /// A read of an entry that was created at `created_at`.
+    pub(crate) fn new(cache: CacheName, key: ObjectKey, created_at: DateTime<FixedOffset>) -> Self {
+        Self {
+            cache,
+            key,
+            young: Utc::now().signed_duration_since(created_at) < PROMOTION_AGE,
+        }
+    }
 }
 
 /// Reads that haven't been written to Postgres yet.
@@ -63,9 +81,10 @@ impl Accesses {
         self.pending.drain().collect()
     }
 
-    /// Notes that objects were written.
+    /// Notes that objects were written. Reads of young entries aren't noted,
+    /// so that the next read is written and can promote the entry.
     fn written(&mut self, objects: Vec<Accessed>, now: Instant) {
-        for object in objects {
+        for object in objects.into_iter().filter(|object| !object.young) {
             self.written.insert(object, now);
         }
     }
@@ -166,6 +185,14 @@ mod tests {
         Accessed {
             cache: CacheName::try_from("main".to_owned()).unwrap(),
             key: ObjectKey::try_from(key.to_owned()).unwrap(),
+            young: false,
+        }
+    }
+
+    fn young(key: &str) -> Accessed {
+        Accessed {
+            young: true,
+            ..object(key)
         }
     }
 
@@ -205,5 +232,33 @@ mod tests {
         let taken = accesses.take(now);
         accesses.restore(taken);
         assert_eq!(accesses.take(now), [object("a")], "failed reads are kept");
+    }
+
+    #[test]
+    fn reads_of_young_entries_dont_hold_back_later_reads() {
+        let now = Instant::now();
+        let mut accesses = Accesses::default();
+        accesses.written(vec![young("a")], now);
+        accesses.record(object("a"), now + RECORD_INTERVAL / 2);
+        assert_eq!(
+            accesses.take(now + RECORD_INTERVAL / 2),
+            [object("a")],
+            "the first read after the entry's first hour is written"
+        );
+    }
+
+    #[test]
+    fn entries_are_young_for_an_hour() {
+        let cache = CacheName::try_from("main".to_owned()).unwrap();
+        let key = ObjectKey::try_from("a".to_owned()).unwrap();
+        let now = Utc::now().fixed_offset();
+        assert!(
+            Accessed::new(cache.clone(), key.clone(), now).young,
+            "a new entry is young"
+        );
+        assert!(
+            !Accessed::new(cache, key, now - TimeDelta::hours(2)).young,
+            "an old entry isn't"
+        );
     }
 }

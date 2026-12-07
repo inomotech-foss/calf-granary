@@ -54,6 +54,7 @@ pub struct FindNixPath {
     pub system: Option<String>,
     pub ca: Option<String>,
     pub blob_id: i64,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
     pub hash: Vec<u8>,
     pub size: i64,
     pub file_size: Option<i64>,
@@ -65,6 +66,7 @@ pub struct FindNixPathBorrowed<'a> {
     pub system: Option<&'a str>,
     pub ca: Option<&'a str>,
     pub blob_id: i64,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
     pub hash: &'a [u8],
     pub size: i64,
     pub file_size: Option<i64>,
@@ -78,6 +80,7 @@ impl<'a> From<FindNixPathBorrowed<'a>> for FindNixPath {
             system,
             ca,
             blob_id,
+            created_at,
             hash,
             size,
             file_size,
@@ -90,6 +93,7 @@ impl<'a> From<FindNixPathBorrowed<'a>> for FindNixPath {
             system: system.map(|v| v.into()),
             ca: ca.map(|v| v.into()),
             blob_id,
+            created_at,
             hash: hash.into(),
             size,
             file_size,
@@ -407,9 +411,9 @@ pub struct FindNixPathStmt(&'static str, Option<tokio_postgres::Statement>);
 pub fn find_nix_path() -> FindNixPathStmt {
     FindNixPathStmt(
         "SELECT nix_path.name, nix_path.refs, nix_path.deriver, nix_path.system, nix_path.ca, \
-         entry.blob_id, blob.hash, blob.size, blob_zstd_size(blob.id) AS file_size FROM nix_path \
-         JOIN entry USING (cache, key) JOIN blob ON blob.id = entry.blob_id WHERE nix_path.cache \
-         = $1::text AND nix_path.key = $2::text",
+         entry.blob_id, entry.created_at, blob.hash, blob.size, blob_zstd_size(blob.id) AS \
+         file_size FROM nix_path JOIN entry USING (cache, key) JOIN blob ON blob.id = \
+         entry.blob_id WHERE nix_path.cache = $1::text AND nix_path.key = $2::text",
         None,
     )
 }
@@ -441,9 +445,10 @@ impl FindNixPathStmt {
                         system: row.try_get(3)?,
                         ca: row.try_get(4)?,
                         blob_id: row.try_get(5)?,
-                        hash: row.try_get(6)?,
-                        size: row.try_get(7)?,
-                        file_size: row.try_get(8)?,
+                        created_at: row.try_get(6)?,
+                        hash: row.try_get(7)?,
+                        size: row.try_get(8)?,
+                        file_size: row.try_get(9)?,
                     })
                 },
             mapper: |it| FindNixPath::from(it),

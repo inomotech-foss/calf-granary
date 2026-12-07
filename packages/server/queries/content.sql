@@ -75,13 +75,25 @@ ORDER BY blob_chunk.seq;
 
 --! record_entry_accesses
 UPDATE entry
-SET accessed_at = greatest(accessed_at, now())
+SET accessed_at = greatest(accessed_at, now()),
+    promoted = promoted OR created_at <= now() - interval '1 hour'
 FROM unnest(:keys::text[]) AS accessed (key)
 WHERE entry.cache = :cache::text AND entry.key = accessed.key;
 
---! expire_entries
+--! expire_entries (cutoff?, probation_cutoff?)
 DELETE FROM entry
-WHERE cache = :cache::text AND accessed_at < :cutoff::timestamptz;
+WHERE cache = :cache::text
+    AND (
+        accessed_at < :cutoff::timestamptz
+        OR (
+            NOT promoted
+            AND created_at < :probation_cutoff::timestamptz
+            AND NOT EXISTS (
+                SELECT FROM entry AS other
+                WHERE other.blob_id = entry.blob_id AND other.promoted
+            )
+        )
+    );
 
 --! delete_orphan_blobs
 DELETE FROM blob
@@ -206,13 +218,14 @@ candidate AS (
     SELECT
         blob_size.blob_id,
         blob_size.bytes,
+        bool_or(entry.promoted) AS promoted,
         max(entry.accessed_at) AS accessed_at
     FROM blob_size
     JOIN entry ON entry.blob_id = blob_size.blob_id
     GROUP BY blob_size.blob_id, blob_size.bytes
 ),
 ranked AS (
-    SELECT blob_id, sum(bytes) OVER (ORDER BY accessed_at, blob_id) - bytes AS before
+    SELECT blob_id, sum(bytes) OVER (ORDER BY promoted, accessed_at, blob_id) - bytes AS before
     FROM candidate
 )
 DELETE FROM entry

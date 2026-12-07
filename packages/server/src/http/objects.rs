@@ -110,10 +110,8 @@ impl Objects {
                     Lookup::Hit
                 };
                 self.metrics.lookup(cache, lookup);
-                self.access.record(Accessed {
-                    cache: hit.cache.clone(),
-                    key: object,
-                });
+                self.access
+                    .record(Accessed::new(hit.cache.clone(), object, hit.created_at));
                 Ok(hit)
             }
             Ok(None) => {

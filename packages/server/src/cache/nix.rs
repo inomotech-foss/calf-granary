@@ -11,6 +11,7 @@ use calf_granary_server_db::queries::content::{entry_exists, insert_entry};
 use calf_granary_server_db::queries::nix::{
     find_nix_path, find_nix_upload, insert_nix_path, insert_nix_upload, missing_nix_paths,
 };
+use chrono::{DateTime, FixedOffset};
 use deadpool_postgres::{Client, Pool, PoolError};
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt as _, TryStreamExt as _};
@@ -35,6 +36,8 @@ pub(crate) struct NixHit {
     pub(crate) blob_id: i64,
     /// The size of the NAR as zstd frames, if every chunk is one.
     pub(crate) file_size: Option<u64>,
+    /// When the entry was created.
+    pub(crate) created_at: DateTime<FixedOffset>,
 }
 
 impl Cache {
@@ -71,6 +74,7 @@ impl Cache {
                 info,
                 blob_id: row.blob_id,
                 file_size: row.file_size.and_then(|size| u64::try_from(size).ok()),
+                created_at: row.created_at,
             }));
         }
         Ok(None)
