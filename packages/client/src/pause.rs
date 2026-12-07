@@ -23,9 +23,8 @@ impl Pause {
             .filter(|left| !left.is_zero())
     }
 
-    /// Whether a response asks the client to pause uploads: `507
-    /// Insufficient Storage`, or `503 Service Unavailable` with a
-    /// `Retry-After` header.
+    /// Whether the response pauses uploads: `507 Insufficient Storage`, or
+    /// `503 Service Unavailable` with a `Retry-After` header.
     pub(crate) fn requested(response: &Response) -> bool {
         match response.status() {
             StatusCode::INSUFFICIENT_STORAGE => true,

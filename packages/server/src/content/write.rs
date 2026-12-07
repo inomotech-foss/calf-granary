@@ -1,7 +1,6 @@
 //! Writing content.
 
 use core::error::Error;
-use core::time::Duration;
 use std::io;
 
 use aws_lc_rs::error::Unspecified;
@@ -25,7 +24,7 @@ use super::chunker::Chunker;
 use super::upload::Upload;
 use super::{Content, new_object_key, zstd};
 use crate::sha256::{Hasher, Sha256};
-use crate::store::StoreName;
+use crate::store::{Pause, PauseReason, StoreName};
 use crate::tasks::TaskKind;
 
 /// The size of the parts of multipart uploads. Smaller objects are uploaded
@@ -75,7 +74,7 @@ impl Content {
     /// Stores content as one uncompressed chunk in `store`.
     ///
     /// Fails fast while writes to the store are paused. A write that the
-    /// bucket refuses pauses them.
+    /// bucket refuses as full, or several failed writes in a row, pause them.
     pub(crate) async fn write<S, E>(
         &self,
         pool: &Pool,
@@ -88,8 +87,11 @@ impl Content {
     {
         self.check_writable(store)?;
         match self.write_plain(pool, store, body).await {
-            Ok(blob) => Ok(blob),
-            Err(err) => Err(self.check_refused(pool, store, err).await),
+            Ok(blob) => {
+                self.stores.write_succeeded(store.as_ref());
+                Ok(blob)
+            }
+            Err(err) => Err(self.check_failed(pool, store, err).await),
         }
     }
 
@@ -97,7 +99,7 @@ impl Content {
     /// zstd in `store`.
     ///
     /// Fails fast while writes to the store are paused. A write that the
-    /// bucket refuses pauses them.
+    /// bucket refuses as full, or several failed writes in a row, pause them.
     pub(crate) async fn write_chunked<S, E>(
         &self,
         pool: &Pool,
@@ -110,26 +112,27 @@ impl Content {
     {
         self.check_writable(store)?;
         match self.write_chunks(pool, store, body).await {
-            Ok(blob) => Ok(blob),
-            Err(err) => Err(self.check_refused(pool, store, err).await),
+            Ok(blob) => {
+                self.stores.write_succeeded(store.as_ref());
+                Ok(blob)
+            }
+            Err(err) => Err(self.check_failed(pool, store, err).await),
         }
     }
 
     /// Fails while writes to the store are paused.
     pub(super) fn check_writable(&self, store: &StoreName) -> Result<(), WriteError> {
-        self.stores
-            .paused(store.as_ref())
-            .map_or(Ok(()), |retry_after| {
-                Err(WriteError::Paused {
-                    store: store.clone(),
-                    retry_after,
-                })
+        self.stores.paused(store.as_ref()).map_or(Ok(()), |pause| {
+            Err(WriteError::Paused {
+                store: store.clone(),
+                pause,
             })
+        })
     }
 
     /// Pauses writes to the store and requests an eviction if the bucket
-    /// refused the write.
-    pub(super) async fn check_refused(
+    /// refused the write as full, or if several writes failed in a row.
+    pub(super) async fn check_failed(
         &self,
         pool: &Pool,
         store: &StoreName,
@@ -138,20 +141,27 @@ impl Content {
         let WriteError::Store(source) = err else {
             return err;
         };
-        if !refuses_writes(&source) {
+        let reason = if refuses_writes(&source) {
+            PauseReason::Full
+        } else if self.stores.write_failed(store.as_ref()) {
+            PauseReason::Failing
+        } else {
             return WriteError::Store(source);
-        }
-        let retry_after = self.stores.pause(store.as_ref());
+        };
+        let Some(pause) = self.stores.pause(store.as_ref(), reason) else {
+            return WriteError::Store(source);
+        };
         tracing::warn!(
             error = &source as &dyn Error,
             store = store.as_ref(),
-            retry_after_seconds = retry_after.as_secs(),
-            "the bucket refused a write, pausing writes to the store"
+            ?reason,
+            retry_after_seconds = pause.retry_after.as_secs(),
+            "pausing writes to the store"
         );
         request_eviction(pool).await;
         WriteError::Refused {
             store: store.clone(),
-            retry_after,
+            pause,
             source,
         }
     }
@@ -328,21 +338,22 @@ pub(crate) enum WriteError {
     /// Object storage failed.
     #[error("failed to store the content")]
     Store(#[source] object_store::Error),
-    /// Writes to the store are paused, because its bucket refused one.
+    /// Writes to the store are paused.
     #[error("writes to the store {store} are paused")]
     Paused {
         /// The store.
         store: StoreName,
-        /// How long writes stay paused.
-        retry_after: Duration,
+        /// Why and how long writes stay paused.
+        pause: Pause,
     },
-    /// The bucket refused the write, usually because it is full.
-    #[error("the bucket of the store {store} refused the write")]
+    /// The write failed and paused the writes to the store, because the
+    /// bucket is full or several writes failed in a row.
+    #[error("the write to the store {store} failed and paused its writes")]
     Refused {
         /// The store.
         store: StoreName,
-        /// How long writes stay paused.
-        retry_after: Duration,
+        /// Why and how long writes stay paused.
+        pause: Pause,
         /// The error from object storage.
         #[source]
         source: object_store::Error,
@@ -359,18 +370,15 @@ pub(crate) enum WriteError {
 }
 
 impl WriteError {
-    /// How long until writes to the store resume, if they are paused.
-    pub(crate) const fn retry_after(&self) -> Option<Duration> {
+    /// The pause of the writes to the store, if they are paused.
+    pub(crate) const fn pause(&self) -> Option<Pause> {
         match self {
-            Self::Paused {
-                retry_after,
-                store: _,
-            }
+            Self::Paused { pause, store: _ }
             | Self::Refused {
-                retry_after,
+                pause,
                 store: _,
                 source: _,
-            } => Some(*retry_after),
+            } => Some(*pause),
             Self::Body(_)
             | Self::Collected
             | Self::Compress(_)

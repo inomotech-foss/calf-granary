@@ -363,8 +363,8 @@ pub(crate) async fn forbidden_bucket() -> String {
     garage_bucket("forbidden", &[], &[]).await
 }
 
-/// Creates a bucket with `garage`, allows the test key the given access and
-/// sets the given quotas. Needs the `garage` CLI and `GARAGE_CONFIG`.
+/// Creates a bucket with `garage`, allows the test key each entry of `access`
+/// and sets `quotas`. Needs the `garage` CLI and `GARAGE_CONFIG`.
 async fn garage_bucket(kind: &str, access: &[&[&str]], quotas: &[&str]) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
