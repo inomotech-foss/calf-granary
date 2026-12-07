@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- pause uploads while a bucket is full
+- pause writes to a store whose writes keep failing
+
+### Fixed
+
+- only treat whole quota phrases as a full bucket
+
+### Other
+
+- update Ephemeris (#15)
+
 ## [0.2.1] - 2026-12-02
 
 ## [0.2.0] - 2026-10-30

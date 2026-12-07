@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- read the migrations from a directory at runtime
+- delete finished tasks after 30 days (#20)
+- evict entries from stores that exceed their maximum size
+- configure how often the worker runs each task
+- pause uploads while a bucket is full
+- pause writes to a store whose writes keep failing
+- keep new entries on probation until they are read again
+
+### Fixed
+
+- record reads of uploaded NAR files
+- only treat whole quota phrases as a full bucket
+- drain unread request bodies so clients receive early responses (#24)
+
+### Other
+
+- update Ephemeris (#15)
+- update Ephemeris
+
 ## [0.2.1] - 2026-12-02
 
 ### Fixed
