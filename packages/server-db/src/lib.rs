@@ -28,4 +28,3 @@ pub use tokio_postgres;
 #[cfg(feature = "deadpool")]
 pub use tokio_postgres::fallible_iterator;
 pub use type_traits::{ArraySql, BytesSql, IterSql, StringSql};
-pub(crate) use utils::slice_iter;

@@ -3,11 +3,13 @@
 [package]
 name = "calf-granary-server-db"
 edition = "2024"
-rust-version = "1.85"
 description = "Generated Postgres bindings for the server queries"
 categories = ["database"]
 
 [package.version]
+workspace = true
+
+[package.rust-version]
 workspace = true
 
 [package.readme]

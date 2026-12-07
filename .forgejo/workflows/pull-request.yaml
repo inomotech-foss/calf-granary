@@ -6,25 +6,6 @@ concurrency:
   cancel-in-progress: true
   group: pull_request-${{ forge.ref }}
 jobs:
-  build-rust-dependencies:
-    name: build-rust-dependencies
-    runs-on: calf-normal
-    needs:
-      - repository
-    if: ${{ !cancelled() && needs.repository.outputs.build-rust-dependencies == 'true' }}
-    enable-openid-connect: true
-    steps:
-      - name: Check out repository
-        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: 'false'
-      - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
-        with:
-          audience: calf-granary
-          server: https://granary.svc.inomo.tech
-      - name: Build
-        run: nix build --no-link .#legacyPackages.x86_64-linux.ephemeris.builds.rust-dependencies
   build-rust-release-dependencies-aarch64-unknown-linux-musl:
     name: build-rust-release-dependencies-aarch64-unknown-linux-musl
     runs-on: calf-normal
@@ -109,7 +90,6 @@ jobs:
     runs-on: calf-normal
     needs:
       - comment-start
-      - build-rust-dependencies
       - build-rust-release-dependencies-aarch64-unknown-linux-musl
       - build-rust-release-dependencies-x86_64-unknown-linux-musl
       - generated
@@ -139,7 +119,6 @@ jobs:
                 ;;
             esac
           }
-          check_job build-rust-dependencies '${{ needs.build-rust-dependencies.result }}'
           check_job build-rust-release-dependencies-aarch64-unknown-linux-musl '${{ needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result }}'
           check_job build-rust-release-dependencies-x86_64-unknown-linux-musl '${{ needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result }}'
           check_job generated '${{ needs.generated.result }}'
@@ -286,7 +265,6 @@ jobs:
     name: repository
     runs-on: calf-normal
     outputs:
-      build-rust-dependencies: ${{ steps.plan.outputs.build-rust-dependencies }}
       build-rust-release-dependencies-aarch64-unknown-linux-musl: ${{ steps.plan.outputs.build-rust-release-dependencies-aarch64-unknown-linux-musl }}
       build-rust-release-dependencies-x86_64-unknown-linux-musl: ${{ steps.plan.outputs.build-rust-release-dependencies-x86_64-unknown-linux-musl }}
       checks-outcome: ${{ steps.repository-checks.outcome }}
@@ -333,10 +311,9 @@ jobs:
     runs-on: calf-normal
     needs:
       - repository
-      - build-rust-dependencies
       - build-rust-release-dependencies-aarch64-unknown-linux-musl
       - build-rust-release-dependencies-x86_64-unknown-linux-musl
-    if: ${{ !cancelled() && needs.repository.outputs.rust == 'true' && (needs.build-rust-dependencies.result == 'success' || needs.build-rust-dependencies.result == 'skipped') && (needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result == 'success' || needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result == 'skipped') && (needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result == 'success' || needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.repository.outputs.rust == 'true' && (needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result == 'success' || needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result == 'skipped') && (needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result == 'success' || needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result == 'skipped') }}
     enable-openid-connect: true
     steps:
       - name: Check out repository
@@ -365,8 +342,7 @@ jobs:
     runs-on: calf-normal
     needs:
       - repository
-      - build-rust-dependencies
-    if: ${{ !cancelled() && needs.repository.outputs.rust-features == 'true' && (needs.build-rust-dependencies.result == 'success' || needs.build-rust-dependencies.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.repository.outputs.rust-features == 'true' }}
     enable-openid-connect: true
     steps:
       - name: Check out repository
