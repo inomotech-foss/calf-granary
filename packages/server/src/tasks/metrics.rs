@@ -8,6 +8,7 @@ use opentelemetry::{KeyValue, global};
 use super::TaskKind;
 use crate::cache::CacheName;
 use crate::content::{CollectStats, TierStats};
+use crate::store::StoreName;
 use crate::telemetry::SCOPE;
 
 /// Upper bounds of the task duration buckets, in seconds.
@@ -22,6 +23,8 @@ pub(super) struct TaskMetrics {
     duration: Histogram<f64>,
     /// Entries expired by pruning, by cache.
     expired: Counter<u64>,
+    /// Entries evicted to fit their store, by store.
+    evicted: Counter<u64>,
     /// Chunks deleted by collection.
     deleted_chunks: Counter<u64>,
     /// Stored bytes freed by collection.
@@ -50,6 +53,10 @@ impl TaskMetrics {
             expired: meter
                 .u64_counter("granary.prune.expired")
                 .with_description("Entries expired by pruning")
+                .build(),
+            evicted: meter
+                .u64_counter("granary.evict.entries")
+                .with_description("Entries evicted to fit their store")
                 .build(),
             deleted_chunks: meter
                 .u64_counter("granary.collect.chunks")
@@ -85,6 +92,12 @@ impl TaskMetrics {
     pub(super) fn expired(&self, cache: &CacheName, count: u64) {
         self.expired
             .add(count, &[KeyValue::new("cache", cache.to_shared())]);
+    }
+
+    /// Records the entries evicted from a store.
+    pub(super) fn evicted(&self, store: &StoreName, count: u64) {
+        self.evicted
+            .add(count, &[KeyValue::new("store", store.to_string())]);
     }
 
     /// Records what collection deleted.

@@ -18,6 +18,7 @@ mod oidc;
 mod run;
 mod serve;
 mod sha256;
+mod size;
 mod store;
 mod tasks;
 mod telemetry;
@@ -60,6 +61,9 @@ enum Command {
         #[command(flatten)]
         database: DatabaseArgs,
     },
+    /// Delete the least recently used entries of stores that exceed their
+    /// maximum size.
+    Evict(RunArgs),
     /// Delete objects that weren't used within their cache's retention.
     Prune(RunArgs),
     /// Serve the caches over HTTP.
@@ -79,6 +83,7 @@ impl Command {
     /// stderr.
     const fn service_name(&self) -> Option<&'static str> {
         match self {
+            Self::Evict(_) => Some("evict"),
             Self::Migrate { database: _ } => Some("migrate"),
             Self::Prune(_) => Some("prune"),
             Self::Serve(_) => Some("serve"),
@@ -91,6 +96,7 @@ impl Command {
     /// Runs the command.
     async fn run(self) -> Result<(), CommandError> {
         match self {
+            Self::Evict(args) => Ok(args.run(TaskKind::Evict).await?),
             Self::Migrate { database } => {
                 let mut client = database
                     .open()?

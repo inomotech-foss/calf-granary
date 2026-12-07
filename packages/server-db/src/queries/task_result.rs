@@ -21,6 +21,12 @@ pub struct RecordTierRunParams {
     pub moved_chunks: i64,
     pub moved_bytes: i64,
 }
+#[derive(Debug)]
+pub struct RecordEvictionParams<T1: crate::StringSql> {
+    pub task_id: i64,
+    pub store: T1,
+    pub evicted: i64,
+}
 use futures::{self, StreamExt, TryStreamExt};
 
 use crate::client::async_::GenericClient;
@@ -202,5 +208,54 @@ impl<'a, C: GenericClient + Send + Sync>
             &params.moved_chunks,
             &params.moved_bytes,
         ))
+    }
+}
+pub struct RecordEvictionStmt(&'static str, Option<tokio_postgres::Statement>);
+pub fn record_eviction() -> RecordEvictionStmt {
+    RecordEvictionStmt(
+        "INSERT INTO eviction (task_id, store, evicted) VALUES ($1::bigint, $2::text, $3::bigint) \
+         ON CONFLICT (task_id, store) DO UPDATE SET evicted = excluded.evicted, finished_at = \
+         now()",
+        None,
+    )
+}
+impl RecordEvictionStmt {
+    pub async fn prepare<'a, C: GenericClient>(
+        mut self,
+        client: &'a C,
+    ) -> Result<Self, tokio_postgres::Error> {
+        self.1 = Some(client.prepare(self.0).await?);
+        Ok(self)
+    }
+    pub async fn bind<'c, 'a, 's, C: GenericClient, T1: crate::StringSql>(
+        &'s self,
+        client: &'c C,
+        task_id: &'a i64,
+        store: &'a T1,
+        evicted: &'a i64,
+    ) -> Result<u64, tokio_postgres::Error> {
+        client.execute(self.0, &[task_id, store, evicted]).await
+    }
+}
+impl<'a, C: GenericClient + Send + Sync, T1: crate::StringSql>
+    crate::client::async_::Params<
+        'a,
+        'a,
+        'a,
+        RecordEvictionParams<T1>,
+        std::pin::Pin<
+            Box<dyn futures::Future<Output = Result<u64, tokio_postgres::Error>> + Send + 'a>,
+        >,
+        C,
+    > for RecordEvictionStmt
+{
+    fn params(
+        &'a self,
+        client: &'a C,
+        params: &'a RecordEvictionParams<T1>,
+    ) -> std::pin::Pin<
+        Box<dyn futures::Future<Output = Result<u64, tokio_postgres::Error>> + Send + 'a>,
+    > {
+        Box::pin(self.bind(client, &params.task_id, &params.store, &params.evicted))
     }
 }

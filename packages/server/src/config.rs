@@ -20,7 +20,8 @@ use crate::duration::ConfigDuration;
 use crate::exchange::Exchange;
 use crate::nix::{SigningKey, SigningKeyError};
 use crate::oidc::{Issuer, IssuerConfig};
-use crate::store::{StoreName, Stores};
+use crate::size::ConfigSize;
+use crate::store::{Store, StoreName, Stores};
 use crate::tiers::Tiers;
 use crate::token::TokenKey;
 
@@ -29,7 +30,7 @@ use crate::token::TokenKey;
 const DEFAULT_NIX_PRIORITY: u32 = 41;
 
 /// How long unreferenced content is kept unless configured.
-const DEFAULT_COLLECTION_GRACE: Duration = Duration::from_hours(24);
+const DEFAULT_COLLECTION_GRACE: Duration = Duration::from_hours(2);
 
 /// The shortest grace period that is safe for slow uploads.
 const SAFE_COLLECTION_GRACE: Duration = Duration::from_hours(1);
@@ -68,7 +69,7 @@ pub(crate) struct Config {
     /// Without it, `/token` derives URLs from the request's `Host` and
     /// `X-Forwarded-Proto` headers.
     public_url: Option<String>,
-    /// How long unreferenced chunks and blobs are kept, 24 hours by default.
+    /// How long unreferenced chunks and blobs are kept, 2 hours by default.
     ///
     /// Uploads must finish within this time.
     collection_grace: Option<ConfigDuration>,
@@ -109,7 +110,13 @@ impl Config {
         }
         let mut stores = BTreeMap::new();
         for (name, store) in &self.stores {
-            stores.insert(name.clone(), store.connect(name)?);
+            let max_size: Option<u64> = store.max_size.map(Into::into);
+            if max_size == Some(0) {
+                return Err(ConfigError::MaxSize {
+                    store: name.clone(),
+                });
+            }
+            stores.insert(name.clone(), Store::new(store.connect(name)?, max_size));
         }
         let grace = self
             .collection_grace
@@ -220,6 +227,15 @@ struct StoreConfig {
     bucket: String,
     /// A key prefix within the bucket.
     prefix: Option<String>,
+    /// The size that eviction keeps the store under by deleting the least
+    /// recently used entries. Eviction shrinks the store to 90% of it. It
+    /// runs every 10 minutes.
+    ///
+    /// Only content that entries reference counts. Set it below the bucket's
+    /// quota to leave room for uploads and for content that awaits collection.
+    /// Evicted content stays in the bucket for up to `collection_grace` plus
+    /// one eviction period, so leave room for that much uploaded content.
+    max_size: Option<ConfigSize>,
 }
 
 impl StoreConfig {
@@ -365,6 +381,12 @@ pub(crate) enum ConfigError {
         /// The cache.
         cache: CacheName,
     },
+    /// A store's maximum size is zero.
+    #[error("store {store}: max_size must be larger than zero")]
+    MaxSize {
+        /// The store.
+        store: StoreName,
+    },
     /// The file isn't valid.
     #[error("failed to parse {}", path.display())]
     Parse {
@@ -442,6 +464,7 @@ mod tests {
         StoreConfig {
             bucket: bucket.to_owned(),
             prefix: prefix.map(str::to_owned),
+            max_size: None,
         }
     }
 

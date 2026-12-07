@@ -7,6 +7,7 @@
 
 mod chunker;
 mod collect;
+mod evict;
 mod read;
 mod tier;
 mod upload;
@@ -22,6 +23,7 @@ use object_store::path::Path;
 use tokio::sync::Semaphore;
 
 pub(crate) use self::collect::{CollectError, CollectStats};
+pub(crate) use self::evict::Eviction;
 pub(crate) use self::read::Encoding;
 pub(crate) use self::tier::{Placement, TierError, TierStats};
 pub(crate) use self::write::WriteError;

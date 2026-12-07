@@ -182,3 +182,39 @@ WITH moved AS (
 INSERT INTO retired_object (store, object_key)
 SELECT :store::text, :old_key::text
 FROM moved;
+
+--! referenced_size
+SELECT coalesce(sum(chunk.stored_size), 0)::bigint AS bytes
+FROM chunk
+WHERE chunk.store = :store::text
+    AND chunk.state = 'valid'
+    AND EXISTS (
+        SELECT FROM blob_chunk
+        JOIN entry ON entry.blob_id = blob_chunk.blob_id
+        WHERE blob_chunk.chunk_id = chunk.id
+    );
+
+--! evict_entries
+WITH blob_size AS (
+    SELECT blob_chunk.blob_id, sum(chunk.stored_size) AS bytes
+    FROM blob_chunk
+    JOIN chunk ON chunk.id = blob_chunk.chunk_id
+    WHERE chunk.store = :store::text AND chunk.state = 'valid'
+    GROUP BY blob_chunk.blob_id
+),
+candidate AS (
+    SELECT
+        blob_size.blob_id,
+        blob_size.bytes,
+        max(entry.accessed_at) AS accessed_at
+    FROM blob_size
+    JOIN entry ON entry.blob_id = blob_size.blob_id
+    GROUP BY blob_size.blob_id, blob_size.bytes
+),
+ranked AS (
+    SELECT blob_id, sum(bytes) OVER (ORDER BY accessed_at, blob_id) - bytes AS before
+    FROM candidate
+)
+DELETE FROM entry
+USING ranked
+WHERE entry.blob_id = ranked.blob_id AND ranked.before < :bytes::bigint;

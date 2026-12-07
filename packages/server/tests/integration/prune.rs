@@ -1,5 +1,7 @@
-//! Deleting objects older than their retention.
+//! Deleting objects older than their retention or that don't fit in their
+//! store.
 
+use core::iter;
 use core::time::Duration;
 
 use object_store::path::Path;
@@ -117,6 +119,252 @@ async fn prunes_unused_objects() {
         .unwrap()
         .get(0);
     assert_eq!(chunks, 2, "the content of the kept entries remains");
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres and object storage"]
+async fn evicts_least_recently_used_objects() {
+    let stack = Stack::new(
+        r#"
+collection_grace = "1s"
+
+[stores.test]
+bucket = "$bucket"
+prefix = "$prefix"
+max_size = "100B"
+
+[caches.main]
+store = "test"
+public = true
+"#,
+    )
+    .await;
+    stack.migrate().await;
+    let server = stack.serve().await;
+    let token = stack.token(&["main"]).await;
+    for path in ["main/first", "main/second", "main/third"] {
+        let status = server
+            .http()
+            .put(server.url(path))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(format!("{path:-<40}"))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::CREATED, "{path} is stored");
+    }
+    let read = server
+        .http()
+        .get(server.url("main/first"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::OK, "the object is read");
+    assert!(server.stop().await.success(), "serve records the read");
+    time::sleep(Duration::from_secs(2)).await;
+
+    let output = stack.run(&["evict"]).await;
+    assert!(output.status.success(), "evict failed: {}", text(&output));
+
+    let restarted = stack.serve().await;
+    let cases = [
+        (
+            "main/first",
+            StatusCode::OK,
+            "a recently read object is kept",
+        ),
+        (
+            "main/second",
+            StatusCode::NOT_FOUND,
+            "the least recently used object is evicted",
+        ),
+        (
+            "main/third",
+            StatusCode::OK,
+            "the store fits without evicting it",
+        ),
+    ];
+    for (path, expected, reason) in cases {
+        let status = restarted
+            .http()
+            .head(restarted.url(path))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, expected, "{reason}");
+    }
+    assert!(restarted.stop().await.success(), "serve stops cleanly");
+
+    let database = stack.database().await;
+    let evictions = database
+        .query("SELECT store, evicted FROM eviction", &[])
+        .await
+        .unwrap();
+    let evictions: Vec<(String, i64)> = evictions
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect();
+    assert_eq!(
+        evictions,
+        [("test".to_owned(), 1)],
+        "the eviction is recorded"
+    );
+    let chunks: i64 = database
+        .query_one("SELECT count(*) FROM chunk", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(chunks, 2, "the content of the evicted entry is collected");
+}
+
+/// Bytes that zstd can't compress, the same for the same seed.
+fn noise(seed: u64, len: usize) -> Vec<u8> {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    iter::repeat_with(|| {
+        state ^= state.wrapping_shl(13);
+        state ^= state.wrapping_shr(7);
+        state ^= state.wrapping_shl(17);
+        u8::try_from(state & 0xFF).unwrap()
+    })
+    .take(len)
+    .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres and object storage"]
+async fn evicts_until_shared_chunks_fit() {
+    let stack = Stack::new(
+        r#"
+collection_grace = "1s"
+
+[stores.test]
+bucket = "$bucket"
+prefix = "$prefix"
+max_size = "2MiB"
+
+[caches.main]
+store = "test"
+chunking = true
+public = true
+"#,
+    )
+    .await;
+    stack.migrate().await;
+    let server = stack.serve().await;
+    let token = stack.token(&["main"]).await;
+    let shared = noise(1, 1536 << 10);
+    let bodies = [
+        (
+            "main/first",
+            [shared.as_slice(), &noise(2, 256 << 10)].concat(),
+        ),
+        (
+            "main/second",
+            [shared.as_slice(), &noise(3, 256 << 10)].concat(),
+        ),
+        ("main/third", noise(4, 1 << 20)),
+    ];
+    for (path, body) in bodies {
+        let status = server
+            .http()
+            .put(server.url(path))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(body)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::CREATED, "{path} is stored");
+    }
+    assert!(server.stop().await.success(), "serve stops cleanly");
+    let database = stack.database().await;
+    database
+        .batch_execute(
+            "UPDATE entry SET accessed_at = now() - interval '3 days' WHERE key = 'first'; UPDATE \
+             entry SET accessed_at = now() - interval '2 days' WHERE key = 'second'; UPDATE entry \
+             SET accessed_at = now() - interval '1 day' WHERE key = 'third'",
+        )
+        .await
+        .unwrap();
+    time::sleep(Duration::from_secs(2)).await;
+
+    let output = stack.run(&["evict"]).await;
+    assert!(output.status.success(), "evict failed: {}", text(&output));
+
+    let kept: Vec<String> = database
+        .query("SELECT key FROM entry ORDER BY key", &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(
+        kept,
+        ["third"],
+        "evicting the first object frees only its own chunks, so the second follows"
+    );
+    let stored: i64 = database
+        .query_one(
+            "SELECT coalesce(sum(stored_size), 0)::bigint FROM chunk WHERE state = 'valid'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        stored <= 2 << 20,
+        "collection frees the chunks of the evicted objects: {stored} bytes left"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres and object storage"]
+async fn keeps_stores_within_their_maximum_size() {
+    let stack = Stack::new(
+        r#"
+[stores.test]
+bucket = "$bucket"
+prefix = "$prefix"
+max_size = "100B"
+
+[caches.main]
+store = "test"
+public = true
+"#,
+    )
+    .await;
+    stack.migrate().await;
+    let server = stack.serve().await;
+    let token = stack.token(&["main"]).await;
+    for path in ["main/first", "main/second"] {
+        let status = server
+            .http()
+            .put(server.url(path))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(format!("{path:-<47}"))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, StatusCode::CREATED, "{path} is stored");
+    }
+    assert!(server.stop().await.success(), "serve stops cleanly");
+
+    let output = stack.run(&["evict"]).await;
+    assert!(output.status.success(), "evict failed: {}", text(&output));
+    let entries: i64 = stack
+        .database()
+        .await
+        .query_one("SELECT count(*) FROM entry", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        entries, 2,
+        "a store above its target but within its maximum size is kept"
+    );
 }
 
 #[tokio::test]

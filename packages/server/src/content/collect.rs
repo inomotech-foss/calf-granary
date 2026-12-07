@@ -46,6 +46,30 @@ impl Content {
         client: &Client,
         now: DateTime<Utc>,
     ) -> Result<CollectStats, CollectError> {
+        let mut stats = self.collect_orphans(client).await?;
+        let grace_seconds = self.grace.as_secs_f64();
+        stats.retired_objects = self.delete_retired(client, grace_seconds).await?;
+
+        let cutoff = TimeDelta::from_std(self.grace)
+            .ok()
+            .and_then(|grace| now.checked_sub_signed(grace))
+            .ok_or(CollectError::Grace)?;
+        for (name, store) in self.stores.iter() {
+            let swept = sweep(client, name, store.as_ref(), cutoff).await?;
+            stats.swept_objects = stats.swept_objects.saturating_add(swept);
+        }
+        Ok(stats)
+    }
+
+    /// Deletes the blobs and chunks that nothing references and that are
+    /// older than the grace period.
+    ///
+    /// Unlike [`Self::collect`], it doesn't list the stores, so it is cheap
+    /// enough to run often.
+    pub(crate) async fn collect_orphans(
+        &self,
+        client: &Client,
+    ) -> Result<CollectStats, CollectError> {
         let grace_seconds = self.grace.as_secs_f64();
         let mut stats = CollectStats {
             deleted_blobs: delete_orphan_blobs().bind(client, &grace_seconds).await?,
@@ -93,16 +117,6 @@ impl Content {
             }
         }
 
-        stats.retired_objects = self.delete_retired(client, grace_seconds).await?;
-
-        let cutoff = TimeDelta::from_std(self.grace)
-            .ok()
-            .and_then(|grace| now.checked_sub_signed(grace))
-            .ok_or(CollectError::Grace)?;
-        for (name, store) in self.stores.iter() {
-            let swept = sweep(client, name, store.as_ref(), cutoff).await?;
-            stats.swept_objects = stats.swept_objects.saturating_add(swept);
-        }
         Ok(stats)
     }
 

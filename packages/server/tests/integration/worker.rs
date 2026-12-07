@@ -45,14 +45,14 @@ async fn runs_scheduled_and_requested_tasks() {
                 )
                 .await
                 .unwrap();
-            if rows.len() == 2 {
+            if rows.len() == 3 {
                 return rows.iter().map(|row| row.get(0)).collect();
             }
             time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await
-    .expect("the prune and tier schedules create tasks");
+    .expect("the evict, prune and tier schedules create tasks");
     for id in scheduled {
         wait_for(&database, id, "done").await;
     }

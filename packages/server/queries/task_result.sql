@@ -31,3 +31,9 @@ ON CONFLICT (task_id) DO UPDATE
 SET moved_chunks = excluded.moved_chunks,
     moved_bytes = excluded.moved_bytes,
     finished_at = now();
+
+--! record_eviction
+INSERT INTO eviction (task_id, store, evicted)
+VALUES (:task_id::bigint, :store::text, :evicted::bigint)
+ON CONFLICT (task_id, store) DO UPDATE
+SET evicted = excluded.evicted, finished_at = now();

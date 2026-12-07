@@ -106,6 +106,11 @@ pub struct MoveChunkParams<
     pub store: T3,
     pub old_key: T4,
 }
+#[derive(Debug)]
+pub struct EvictEntriesParams<T1: crate::StringSql> {
+    pub store: T1,
+    pub bytes: i64,
+}
 #[derive(Debug, Clone, PartialEq, Copy)]
 pub struct InsertChunk {
     pub id: i64,
@@ -2250,5 +2255,90 @@ impl<
             &params.store,
             &params.old_key,
         ))
+    }
+}
+pub struct ReferencedSizeStmt(&'static str, Option<tokio_postgres::Statement>);
+pub fn referenced_size() -> ReferencedSizeStmt {
+    ReferencedSizeStmt(
+        "SELECT coalesce(sum(chunk.stored_size), 0)::bigint AS bytes FROM chunk WHERE chunk.store \
+         = $1::text AND chunk.state = 'valid' AND EXISTS ( SELECT FROM blob_chunk JOIN entry ON \
+         entry.blob_id = blob_chunk.blob_id WHERE blob_chunk.chunk_id = chunk.id )",
+        None,
+    )
+}
+impl ReferencedSizeStmt {
+    pub async fn prepare<'a, C: GenericClient>(
+        mut self,
+        client: &'a C,
+    ) -> Result<Self, tokio_postgres::Error> {
+        self.1 = Some(client.prepare(self.0).await?);
+        Ok(self)
+    }
+    pub fn bind<'c, 'a, 's, C: GenericClient, T1: crate::StringSql>(
+        &'s self,
+        client: &'c C,
+        store: &'a T1,
+    ) -> I64Query<'c, 'a, 's, C, i64, 1> {
+        I64Query {
+            client,
+            params: [store],
+            query: self.0,
+            cached: self.1.as_ref(),
+            extractor: |row| Ok(row.try_get(0)?),
+            mapper: |it| it,
+        }
+    }
+}
+pub struct EvictEntriesStmt(&'static str, Option<tokio_postgres::Statement>);
+pub fn evict_entries() -> EvictEntriesStmt {
+    EvictEntriesStmt(
+        "WITH blob_size AS ( SELECT blob_chunk.blob_id, sum(chunk.stored_size) AS bytes FROM \
+         blob_chunk JOIN chunk ON chunk.id = blob_chunk.chunk_id WHERE chunk.store = $1::text AND \
+         chunk.state = 'valid' GROUP BY blob_chunk.blob_id ), candidate AS ( SELECT \
+         blob_size.blob_id, blob_size.bytes, max(entry.accessed_at) AS accessed_at FROM blob_size \
+         JOIN entry ON entry.blob_id = blob_size.blob_id GROUP BY blob_size.blob_id, \
+         blob_size.bytes ), ranked AS ( SELECT blob_id, sum(bytes) OVER (ORDER BY accessed_at, \
+         blob_id) - bytes AS before FROM candidate ) DELETE FROM entry USING ranked WHERE \
+         entry.blob_id = ranked.blob_id AND ranked.before < $2::bigint",
+        None,
+    )
+}
+impl EvictEntriesStmt {
+    pub async fn prepare<'a, C: GenericClient>(
+        mut self,
+        client: &'a C,
+    ) -> Result<Self, tokio_postgres::Error> {
+        self.1 = Some(client.prepare(self.0).await?);
+        Ok(self)
+    }
+    pub async fn bind<'c, 'a, 's, C: GenericClient, T1: crate::StringSql>(
+        &'s self,
+        client: &'c C,
+        store: &'a T1,
+        bytes: &'a i64,
+    ) -> Result<u64, tokio_postgres::Error> {
+        client.execute(self.0, &[store, bytes]).await
+    }
+}
+impl<'a, C: GenericClient + Send + Sync, T1: crate::StringSql>
+    crate::client::async_::Params<
+        'a,
+        'a,
+        'a,
+        EvictEntriesParams<T1>,
+        std::pin::Pin<
+            Box<dyn futures::Future<Output = Result<u64, tokio_postgres::Error>> + Send + 'a>,
+        >,
+        C,
+    > for EvictEntriesStmt
+{
+    fn params(
+        &'a self,
+        client: &'a C,
+        params: &'a EvictEntriesParams<T1>,
+    ) -> std::pin::Pin<
+        Box<dyn futures::Future<Output = Result<u64, tokio_postgres::Error>> + Send + 'a>,
+    > {
+        Box::pin(self.bind(client, &params.store, &params.bytes))
     }
 }

@@ -14,7 +14,7 @@ use std::{env, process};
 use calf_granary_server_db::queries::content::{StoreSizes, store_sizes};
 use calf_granary_server_db::queries::task::delete_finished_tasks;
 use calf_granary_server_db::queries::task_result::{
-    record_prune_collection, record_prune_expiry, record_tier_run,
+    record_eviction, record_prune_collection, record_prune_expiry, record_tier_run,
 };
 use chrono::Utc;
 use deadpool_postgres::{Client, Pool, PoolError};
@@ -23,7 +23,7 @@ use tracing::Instrument as _;
 pub(crate) use self::lease::{LEASE, LeaseLost, renewing as renewing_lease};
 use self::metrics::TaskMetrics;
 use crate::cache::{CacheName, Caches, ExpireError};
-use crate::content::{CollectError, CollectStats, Content, Placement, TierError};
+use crate::content::{CollectError, CollectStats, Content, Eviction, Placement, TierError};
 
 /// How long finished tasks and their results are kept.
 const TASK_RETENTION: Duration = Duration::from_hours(30 * 24);
@@ -31,6 +31,9 @@ const TASK_RETENTION: Duration = Duration::from_hours(30 * 24);
 /// A kind of task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TaskKind {
+    /// Delete the least recently used entries of stores that exceed their
+    /// maximum size.
+    Evict,
     /// Delete objects that weren't used within their cache's retention.
     Prune,
     /// Move chunks to the store of their longest-lived cache.
@@ -39,11 +42,12 @@ pub(crate) enum TaskKind {
 
 impl TaskKind {
     /// Every kind that this binary runs.
-    pub(crate) const ALL: [Self; 2] = [Self::Prune, Self::Tier];
+    pub(crate) const ALL: [Self; 3] = [Self::Evict, Self::Prune, Self::Tier];
 
     /// The name stored in the database.
     pub(crate) const fn name(self) -> &'static str {
         match self {
+            Self::Evict => "evict",
             Self::Prune => "prune",
             Self::Tier => "tier",
         }
@@ -55,6 +59,7 @@ impl FromStr for TaskKind {
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         match name {
+            "evict" => Ok(Self::Evict),
             "prune" => Ok(Self::Prune),
             "tier" => Ok(Self::Tier),
             _ => Err(UnknownTaskKind),
@@ -114,11 +119,80 @@ impl Runner {
         let span = tracing::info_span!("task", otel.name = kind.name(), task.id = id);
         let start = Instant::now();
         let result = match kind {
+            TaskKind::Evict => self.evict(id).instrument(span).await,
             TaskKind::Prune => self.prune(id).instrument(span).await,
             TaskKind::Tier => self.tier(id).instrument(span).await,
         };
         self.metrics.finished(kind, result.is_ok(), start.elapsed());
         result
+    }
+
+    /// Evicts entries from stores that exceed their maximum size and
+    /// collects the orphaned content while a store is full.
+    ///
+    /// Records what was deleted.
+    async fn evict(&self, id: i64) -> Result<(), TaskError> {
+        let client = self.pool.get().await?;
+        let count = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+        let mut collect = false;
+        for Eviction {
+            store,
+            evicted,
+            full,
+        } in self.content.evict(&client).await?
+        {
+            collect |= full;
+            self.metrics.evicted(store, evicted);
+            record_eviction()
+                .bind(&client, &id, &store.as_ref(), &count(evicted))
+                .await?;
+            if evicted > 0 {
+                tracing::info!(store = store.as_ref(), evicted, "evicted entries");
+            }
+        }
+        if collect {
+            let stats = self.content.collect_orphans(&client).await?;
+            self.record_collection(&client, id, stats).await?;
+        }
+        self.record_store_sizes(&client).await
+    }
+
+    /// Records what collection deleted.
+    async fn record_collection(
+        &self,
+        client: &Client,
+        id: i64,
+        stats: CollectStats,
+    ) -> Result<(), TaskError> {
+        self.metrics.collected(stats);
+        let count = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+        let CollectStats {
+            deleted_blobs,
+            deleted_chunks,
+            freed_bytes,
+            swept_objects,
+            retired_objects,
+        } = stats;
+        record_prune_collection()
+            .bind(
+                client,
+                &id,
+                &count(deleted_blobs),
+                &count(deleted_chunks),
+                &count(freed_bytes),
+                &count(swept_objects),
+                &count(retired_objects),
+            )
+            .await?;
+        tracing::info!(
+            deleted_blobs,
+            deleted_chunks,
+            freed_bytes,
+            swept_objects,
+            retired_objects,
+            "collected unreferenced content"
+        );
+        Ok(())
     }
 
     /// Expires the entries of every cache and collects unreferenced content.
@@ -147,33 +221,7 @@ impl Runner {
         }
 
         let stats = self.content.collect(&client, now).await?;
-        self.metrics.collected(stats);
-        let CollectStats {
-            deleted_blobs,
-            deleted_chunks,
-            freed_bytes,
-            swept_objects,
-            retired_objects,
-        } = stats;
-        record_prune_collection()
-            .bind(
-                &client,
-                &id,
-                &count(deleted_blobs),
-                &count(deleted_chunks),
-                &count(freed_bytes),
-                &count(swept_objects),
-                &count(retired_objects),
-            )
-            .await?;
-        tracing::info!(
-            deleted_blobs,
-            deleted_chunks,
-            freed_bytes,
-            swept_objects,
-            retired_objects,
-            "collected unreferenced content"
-        );
+        self.record_collection(&client, id, stats).await?;
 
         let deleted_tasks = delete_finished_tasks()
             .bind(&client, &TASK_RETENTION.as_secs_f64())

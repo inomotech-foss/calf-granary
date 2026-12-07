@@ -58,23 +58,46 @@ pub(crate) struct InvalidStoreName {
     name: String,
 }
 
+/// A bucket that holds chunk objects.
+#[derive(Debug)]
+pub(crate) struct Store {
+    /// The client for the bucket.
+    objects: Arc<dyn ObjectStore>,
+    /// The size that eviction keeps the referenced content under.
+    max_size: Option<u64>,
+}
+
+impl Store {
+    /// Wraps the client for the bucket.
+    pub(crate) const fn new(objects: Arc<dyn ObjectStore>, max_size: Option<u64>) -> Self {
+        Self { objects, max_size }
+    }
+}
+
 /// The configured stores by name.
 #[derive(Debug)]
-pub(crate) struct Stores(BTreeMap<StoreName, Arc<dyn ObjectStore>>);
+pub(crate) struct Stores(BTreeMap<StoreName, Store>);
 
 impl Stores {
     /// Wraps the stores.
-    pub(crate) const fn new(stores: BTreeMap<StoreName, Arc<dyn ObjectStore>>) -> Self {
+    pub(crate) const fn new(stores: BTreeMap<StoreName, Store>) -> Self {
         Self(stores)
     }
 
     /// Returns the store with the name.
     pub(crate) fn get(&self, name: &str) -> Option<&Arc<dyn ObjectStore>> {
-        self.0.get(name)
+        self.0.get(name).map(|store| &store.objects)
     }
 
     /// Returns every store with its name.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&StoreName, &Arc<dyn ObjectStore>)> {
-        self.0.iter()
+        self.0.iter().map(|(name, store)| (name, &store.objects))
+    }
+
+    /// Returns every store that has a maximum size with that size.
+    pub(crate) fn max_sizes(&self) -> impl Iterator<Item = (&StoreName, u64)> {
+        self.0
+            .iter()
+            .filter_map(|(name, store)| Some((name, store.max_size?)))
     }
 }
