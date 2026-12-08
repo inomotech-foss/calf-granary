@@ -29,6 +29,8 @@ spec:
           args: ["worker"]
           env:
             {{- include "granary.env" . | nindent 12 }}
+            - name: GRANARY_DATABASE_CONNECTIONS
+              value: {{ .Values.worker.databaseConnections | quote }}
           envFrom:
             {{- include "granary.envFrom" . | nindent 12 }}
           resources:

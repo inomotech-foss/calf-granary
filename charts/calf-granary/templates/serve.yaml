@@ -29,6 +29,8 @@ spec:
           args: ["serve"]
           env:
             {{- include "granary.env" . | nindent 12 }}
+            - name: GRANARY_DATABASE_CONNECTIONS
+              value: {{ .Values.serve.databaseConnections | quote }}
             - name: GRANARY_TOKEN_SECRET
               valueFrom:
                 secretKeyRef:

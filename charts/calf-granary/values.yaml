@@ -23,6 +23,7 @@ extraEnv: []
 serve:
   replicas: 2
   drainSeconds: 5
+  databaseConnections: 16
   resources:
     requests:
       cpu: 100m
@@ -30,6 +31,7 @@ serve:
     limits:
       memory: 1Gi
 worker:
+  databaseConnections: 4
   resources:
     requests:
       cpu: 50m
