@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+### Added
+
+- close idle database connections after five minutes
+
 ## [0.3.0] - 2026-12-07
 
 ### Added
