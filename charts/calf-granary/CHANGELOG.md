@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+### Added
+
+- set the database pool size per component in the chart
+
+### Changed
+
+- Update calf-granary-server to 0.4.0
+
 ## [0.1.4] - 2026-12-07
 
 ### Changed
