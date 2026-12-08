@@ -7,13 +7,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Args;
-use deadpool_postgres::{BuildError, Manager, Pool, Runtime};
+use deadpool_postgres::{BuildError, Manager, Pool, Runtime, WeakPool};
 use rustls::crypto::aws_lc_rs;
 use rustls::{ClientConfig, RootCertStore};
 use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::{self, PemObject as _};
 use rustls_platform_verifier::Verifier;
 use tokio::sync::Notify;
+use tokio::time::{self, MissedTickBehavior};
 use tokio_postgres::{Client, Config};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
@@ -22,6 +23,12 @@ use crate::notifications;
 
 /// How long a request waits for a free connection before it fails.
 const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often idle connections are checked.
+const REAP_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Connections that are unused for this long are closed.
+const MAX_IDLE: Duration = Duration::from_secs(300);
 
 /// Command-line arguments that locate Postgres.
 ///
@@ -128,13 +135,16 @@ impl Database {
         Ok(client)
     }
 
-    /// Creates a connection pool. Connections open on first use.
+    /// Creates a connection pool. Connections open on first use and close
+    /// after they stay unused for [`MAX_IDLE`].
     pub(crate) fn pool(&self) -> Result<Pool, BuildError> {
-        Pool::builder(Manager::new(self.config.clone(), self.tls.clone()))
+        let pool = Pool::builder(Manager::new(self.config.clone(), self.tls.clone()))
             .max_size(self.connections.get())
             .runtime(Runtime::Tokio1)
             .wait_timeout(Some(WAIT_TIMEOUT))
-            .build()
+            .build()?;
+        tokio::spawn(reap_idle(pool.weak()));
+        Ok(pool)
     }
 
     /// Listens on a channel in the background on a dedicated connection.
@@ -191,4 +201,23 @@ pub(crate) enum TlsError {
         /// The CA file.
         path: PathBuf,
     },
+}
+
+/// Closes idle connections until the pool is dropped.
+async fn reap_idle(pool: WeakPool) {
+    let mut interval = time::interval(REAP_INTERVAL);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        let Some(pool) = pool.upgrade() else {
+            return;
+        };
+        let closed = pool
+            .retain(|_, metrics| metrics.last_used() < MAX_IDLE)
+            .removed
+            .len();
+        if closed > 0 {
+            tracing::debug!(closed, "closed idle database connections");
+        }
+    }
 }
