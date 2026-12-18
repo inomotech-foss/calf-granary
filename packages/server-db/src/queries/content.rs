@@ -51,6 +51,12 @@ pub struct ExpireEntriesParams<T1: crate::StringSql> {
     pub probation_cutoff: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 #[derive(Clone, Copy, Debug)]
+pub struct MarkOrphanChunksParams {
+    pub after: i64,
+    pub until: i64,
+    pub grace_seconds: f64,
+}
+#[derive(Clone, Copy, Debug)]
 pub struct DeletingChunksParams {
     pub after: i64,
     pub limit: i64,
@@ -1684,9 +1690,9 @@ impl DeleteOrphanBlobsStmt {
 pub struct MarkOrphanChunksStmt(&'static str, Option<tokio_postgres::Statement>);
 pub fn mark_orphan_chunks() -> MarkOrphanChunksStmt {
     MarkOrphanChunksStmt(
-        "UPDATE chunk SET state = 'deleting' WHERE state = 'valid' AND touched_at < now() - \
-         make_interval(secs => $1::float8) AND NOT EXISTS (SELECT FROM blob_chunk WHERE \
-         blob_chunk.chunk_id = chunk.id)",
+        "UPDATE chunk SET state = 'deleting' WHERE id > $1::bigint AND id <= $2::bigint AND state \
+         = 'valid' AND touched_at < now() - make_interval(secs => $3::float8) AND NOT EXISTS \
+         (SELECT FROM blob_chunk WHERE blob_chunk.chunk_id = chunk.id)",
         None,
     )
 }
@@ -1701,9 +1707,33 @@ impl MarkOrphanChunksStmt {
     pub async fn bind<'c, 'a, 's, C: GenericClient>(
         &'s self,
         client: &'c C,
+        after: &'a i64,
+        until: &'a i64,
         grace_seconds: &'a f64,
     ) -> Result<u64, tokio_postgres::Error> {
-        client.execute(self.0, &[grace_seconds]).await
+        client.execute(self.0, &[after, until, grace_seconds]).await
+    }
+}
+impl<'a, C: GenericClient + Send + Sync>
+    crate::client::async_::Params<
+        'a,
+        'a,
+        'a,
+        MarkOrphanChunksParams,
+        std::pin::Pin<
+            Box<dyn futures::Future<Output = Result<u64, tokio_postgres::Error>> + Send + 'a>,
+        >,
+        C,
+    > for MarkOrphanChunksStmt
+{
+    fn params(
+        &'a self,
+        client: &'a C,
+        params: &'a MarkOrphanChunksParams,
+    ) -> std::pin::Pin<
+        Box<dyn futures::Future<Output = Result<u64, tokio_postgres::Error>> + Send + 'a>,
+    > {
+        Box::pin(self.bind(client, &params.after, &params.until, &params.grace_seconds))
     }
 }
 pub struct DeletingChunksStmt(&'static str, Option<tokio_postgres::Statement>);

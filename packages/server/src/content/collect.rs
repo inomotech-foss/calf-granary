@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use calf_granary_server_db::queries::content::{
     delete_chunks, delete_orphan_blobs, deleting_chunks, forget_retired_objects, known_objects,
-    mark_orphan_chunks, retired_objects,
+    mark_orphan_chunks, max_chunk_id, retired_objects,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use deadpool_postgres::Client;
@@ -19,6 +19,12 @@ use crate::store::StoreName;
 
 /// How many chunks or objects are handled per query.
 const BATCH_SIZE: usize = 1000;
+
+/// How many chunk IDs one marking query covers.
+///
+/// Each range commits on its own, so uploads never wait long for the row
+/// locks of the marked chunks.
+const MARK_ID_SPAN: i64 = 5000;
 
 /// How many objects are deleted concurrently.
 const DELETE_CONCURRENCY: usize = 16;
@@ -75,7 +81,7 @@ impl Content {
             deleted_blobs: delete_orphan_blobs().bind(client, &grace_seconds).await?,
             ..CollectStats::default()
         };
-        mark_orphan_chunks().bind(client, &grace_seconds).await?;
+        mark_orphans(client, grace_seconds).await?;
 
         let mut after = 0i64;
         let limit = i64::try_from(BATCH_SIZE).unwrap_or(i64::MAX);
@@ -184,6 +190,21 @@ pub(crate) enum CollectError {
     /// Listing the objects failed.
     #[error("failed to list the objects")]
     List(#[source] object_store::Error),
+}
+
+/// Marks the chunks without blobs that are older than the grace period for
+/// deletion.
+async fn mark_orphans(client: &Client, grace_seconds: f64) -> Result<(), CollectError> {
+    let last = max_chunk_id().bind(client).one().await?.unwrap_or(0);
+    let mut after = 0i64;
+    while after < last {
+        let until = after.saturating_add(MARK_ID_SPAN);
+        mark_orphan_chunks()
+            .bind(client, &after, &until, &grace_seconds)
+            .await?;
+        after = until;
+    }
+    Ok(())
 }
 
 /// Deletes the objects of a store that are older than `cutoff` and are

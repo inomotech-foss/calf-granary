@@ -103,7 +103,9 @@ WHERE touched_at < now() - make_interval(secs => :grace_seconds::float8)
 --! mark_orphan_chunks
 UPDATE chunk
 SET state = 'deleting'
-WHERE state = 'valid'
+WHERE id > :after::bigint
+    AND id <= :until::bigint
+    AND state = 'valid'
     AND touched_at < now() - make_interval(secs => :grace_seconds::float8)
     AND NOT EXISTS (SELECT FROM blob_chunk WHERE blob_chunk.chunk_id = chunk.id);
 
