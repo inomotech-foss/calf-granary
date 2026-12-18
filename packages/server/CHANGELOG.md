@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-18
+
+### Fixed
+
+- mark orphan chunks in batches of chunk IDs
+
 ## [0.4.0] - 2026-12-08
 
 ### Added
