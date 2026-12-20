@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+### Added
+
+- skip store paths whose derivation sets granarySkip (#30)
+
 ## [0.4.1] - 2026-12-18
 
 ### Fixed

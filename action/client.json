@@ -1,7 +1,7 @@
 {
-  "version": "0.4.1",
+  "version": "0.5.0",
   "digests": {
-    "x86_64-unknown-linux-musl": "6603c1ffe021d529ed06d9622eae0fce638599bccc6961dfc2cd021f64332c4a",
-    "aarch64-unknown-linux-musl": "256ff84004c00a9b62c478579a91efe6eaad85f8f3eea57a4d3bb794ea5baa7b"
+    "x86_64-unknown-linux-musl": "405bdfec8f4915628ac813a9b8c4876f584e50f0ee54cb4b94031aad19f0a747",
+    "aarch64-unknown-linux-musl": "368f31ba5717d57b229551a6f227036bf0565ff78888c5f3923c88a11e82461e"
   }
 }
