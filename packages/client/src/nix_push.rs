@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::io::ReaderStream;
 use url::Url;
 
-use crate::nix::{self, Closure, NixError, PathInfo, Systems};
+use crate::nix::{self, Closure, Derivations, NixError, PathInfo};
 use crate::pause::Pause;
 use crate::target::{Connection, Target};
 
@@ -70,6 +70,9 @@ pub(crate) struct Pushed {
     /// The paths that weren't uploaded because they or their references
     /// failed.
     pub(crate) failed: HashSet<String>,
+    /// The missing paths that weren't uploaded because their derivation sets
+    /// `granarySkip` and no uploaded path needs them.
+    pub(crate) skipped: HashSet<String>,
 }
 
 /// Where and how to upload NARs.
@@ -81,8 +84,8 @@ struct Uploader<'a> {
     url: Url,
     /// The server.
     connection: &'a Connection,
-    /// The systems of the derivations in the closure.
-    systems: Systems,
+    /// The derivations in the closure.
+    derivations: Derivations,
 }
 
 impl PushArgs {
@@ -118,7 +121,7 @@ impl Uploader<'_> {
             system: info
                 .deriver
                 .as_deref()
-                .and_then(|deriver| self.systems.get(deriver)),
+                .and_then(|deriver| self.derivations.system(deriver)),
             ca: info.ca.as_deref(),
             nar_hash: &info.nar_hash,
             nar_size: info.nar_size,
@@ -243,11 +246,21 @@ where
         http,
         url: connection.url(["_api", "nix", cache, "upload"]),
         connection,
-        systems: Systems::read(&derivations).await?,
+        derivations: Derivations::read(&derivations).await?,
     };
-    let rounds = closure.rounds(|path| {
+    let wanted = |path: &str| {
         nix::hash_part(path).is_some_and(|hash| missing.contains(hash)) && !cached(path)
+    };
+    let skipped = closure.skipped(wanted, |info| {
+        info.deriver
+            .as_deref()
+            .is_some_and(|deriver| uploader.derivations.skips(deriver))
     });
+    for path in &skipped {
+        tracing::info!(path, "skipped because of granarySkip");
+    }
+    let rounds = closure.rounds(|path| wanted(path) && !skipped.contains(path));
+    let skipped = skipped.into_iter().map(str::to_owned).collect();
     let mut failed = HashSet::new();
     for mut round in rounds {
         let mut blocked = Vec::new();
@@ -285,7 +298,11 @@ where
             })
             .await;
     }
-    Ok(Pushed { closure, failed })
+    Ok(Pushed {
+        closure,
+        failed,
+        skipped,
+    })
 }
 
 /// Asks the cache which store paths of a batch it lacks.

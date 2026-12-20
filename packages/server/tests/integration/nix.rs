@@ -441,18 +441,21 @@ async fn run_nix(dir: &Path, store: &str, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// Registers an output of a derivation in the store at `dir/source` without
-/// building it, since chroot stores can't build on every platform.
-async fn register_built(dir: &Path, store: &str) -> String {
-    let expression = r#"
-        let built = derivation { name = "built"; system = "riscv64-linux"; builder = "/bin/sh"; };
-        in "${built.drvPath} ${built.outPath}"
-    "#;
-    let paths = run_nix(dir, store, &["nix", "eval", "--raw", "--expr", expression]).await;
+/// Registers the output of a derivation with the name and other `attributes`
+/// in the store at `dir/source` without building it, since chroot stores
+/// can't build on every platform.
+async fn register(dir: &Path, store: &str, attributes: &str, references: &[&str]) -> String {
+    let expression = format!(
+        r#"
+        let built = derivation {{ system = "riscv64-linux"; builder = "/bin/sh"; {attributes} }};
+        in "${{built.drvPath}} ${{built.outPath}}"
+    "#
+    );
+    let paths = run_nix(dir, store, &["nix", "eval", "--raw", "--expr", &expression]).await;
     let (deriver, output) = paths.split_once(' ').unwrap();
     fs::write(
         dir.join("source").join(output.trim_start_matches('/')),
-        "built",
+        references.join("\n"),
     )
     .unwrap();
     let mut register = Command::new("nix-store")
@@ -463,10 +466,12 @@ async fn register_built(dir: &Path, store: &str) -> String {
         .spawn()
         .unwrap();
     let mut stdin = register.stdin.take().unwrap();
-    stdin
-        .write_all(format!("{output}\n{deriver}\n0\n").as_bytes())
-        .await
-        .unwrap();
+    let mut entry = format!("{output}\n{deriver}\n{}\n", references.len());
+    for reference in references {
+        entry.push_str(reference);
+        entry.push('\n');
+    }
+    stdin.write_all(entry.as_bytes()).await.unwrap();
     drop(stdin);
     assert!(
         register.wait().await.unwrap().success(),
@@ -475,10 +480,21 @@ async fn register_built(dir: &Path, store: &str) -> String {
     output.to_owned()
 }
 
-/// Pushes a store path from `store` with the client.
-async fn push_with_client(server: &Server, token: &str, dir: &Path, store: &str, path: &str) {
+/// The narinfo of a store path in the `nix-main` cache.
+fn narinfo_path(path: &str) -> String {
+    let hash = path
+        .trim_start_matches("/nix/store/")
+        .split('-')
+        .next()
+        .unwrap();
+    format!("nix-main/{hash}.narinfo")
+}
+
+/// Pushes store paths from `store` with the client.
+async fn push_with_client(server: &Server, token: &str, dir: &Path, store: &str, paths: &[&str]) {
     let output = Command::new(client_bin())
-        .args(["nix", "push", "--cache", "nix-main", path])
+        .args(["nix", "push", "--cache", "nix-main"])
+        .args(paths)
         .env("GRANARY_SERVER", server.url(""))
         .env("GRANARY_TOKEN", token)
         .env("NIX_REMOTE", store)
@@ -555,7 +571,7 @@ async fn round_trips_with_nix() {
         &["nix", "copy", "--to", &cache, "--netrc-file", &netrc, &xz],
     )
     .await;
-    push_with_client(&server, &token, &dir, &source, &pushed).await;
+    push_with_client(&server, &token, &dir, &source, &[&pushed]).await;
 
     let (_, public_key) = text(&server, "_api/nix/nix-main/public-key").await;
     run_nix(
@@ -611,18 +627,68 @@ async fn records_the_system_of_built_paths() {
     let dir = stack.dir();
     let source = format!("local?root={}", dir.join("source").display());
 
-    let built = register_built(&dir, &source).await;
-    push_with_client(&server, &token, &dir, &source, &built).await;
-    let hash = built
-        .trim_start_matches("/nix/store/")
-        .split('-')
-        .next()
-        .unwrap();
-    let (_, narinfo) = text(&server, &format!("nix-main/{hash}.narinfo")).await;
+    let built = register(&dir, &source, r#"name = "built";"#, &[]).await;
+    push_with_client(&server, &token, &dir, &source, &[&built]).await;
+    let (_, narinfo) = text(&server, &narinfo_path(&built)).await;
     assert_eq!(
         field(&narinfo, "System"),
         "riscv64-linux",
         "the system comes from the deriver: {narinfo}"
+    );
+    assert!(server.stop().await.success(), "serve stops cleanly");
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres, object storage and Nix"]
+async fn skips_paths_whose_derivation_sets_granary_skip() {
+    let stack = Stack::new(CACHES).await;
+    stack.write("main.key", MAIN_KEY);
+    stack.write("pr.key", PR_KEY);
+    stack.migrate().await;
+    let server = stack.serve().await;
+    let token = stack.token(&["nix-main"]).await;
+    let dir = stack.dir();
+    let source = format!("local?root={}", dir.join("source").display());
+
+    let alone = register(&dir, &source, r#"name = "alone"; granarySkip = true;"#, &[]).await;
+    let structured = register(
+        &dir,
+        &source,
+        r#"name = "structured"; __structuredAttrs = true; granarySkip = true;"#,
+        &[],
+    )
+    .await;
+    let needed = register(
+        &dir,
+        &source,
+        r#"name = "needed"; granarySkip = true;"#,
+        &[],
+    )
+    .await;
+    let kept = register(&dir, &source, r#"name = "kept";"#, &[&needed]).await;
+    push_with_client(
+        &server,
+        &token,
+        &dir,
+        &source,
+        &[&alone, &structured, &kept],
+    )
+    .await;
+    let status = async |path: &str| head_status(&server, &narinfo_path(path)).await;
+    assert_eq!(
+        status(&alone).await,
+        StatusCode::NOT_FOUND,
+        "a skipped path stays out"
+    );
+    assert_eq!(
+        status(&structured).await,
+        StatusCode::NOT_FOUND,
+        "structured attributes skip too"
+    );
+    assert_eq!(
+        status(&needed).await,
+        StatusCode::OK,
+        "a kept path brings its skipped reference"
     );
     assert!(server.stop().await.success(), "serve stops cleanly");
 }
