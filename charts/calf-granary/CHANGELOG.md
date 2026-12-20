@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-20
+
+### Changed
+
+- Update calf-granary-server to 0.5.0
+
 ## [0.2.1] - 2026-12-18
 
 ### Changed
