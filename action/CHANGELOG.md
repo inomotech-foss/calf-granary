@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-20
+
+### Changed
+
+- Update calf-granary-client to 0.5.0
+
 ## [0.1.3] - 2026-12-18
 
 ## [0.1.2] - 2026-12-07
