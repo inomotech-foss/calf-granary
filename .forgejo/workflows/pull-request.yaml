@@ -6,44 +6,6 @@ concurrency:
   cancel-in-progress: true
   group: pull_request-${{ forge.ref }}
 jobs:
-  build-rust-release-dependencies-aarch64-unknown-linux-musl:
-    name: build-rust-release-dependencies-aarch64-unknown-linux-musl
-    runs-on: calf-normal
-    needs:
-      - repository
-    if: ${{ !cancelled() && needs.repository.outputs.build-rust-release-dependencies-aarch64-unknown-linux-musl == 'true' }}
-    enable-openid-connect: true
-    steps:
-      - name: Check out repository
-        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: 'false'
-      - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
-        with:
-          audience: calf-granary
-          server: https://granary.svc.inomo.tech
-      - name: Build
-        run: nix build --no-link .#legacyPackages.x86_64-linux.ephemeris.builds.rust-release-dependencies-aarch64-unknown-linux-musl
-  build-rust-release-dependencies-x86_64-unknown-linux-musl:
-    name: build-rust-release-dependencies-x86_64-unknown-linux-musl
-    runs-on: calf-normal
-    needs:
-      - repository
-    if: ${{ !cancelled() && needs.repository.outputs.build-rust-release-dependencies-x86_64-unknown-linux-musl == 'true' }}
-    enable-openid-connect: true
-    steps:
-      - name: Check out repository
-        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: 'false'
-      - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
-        with:
-          audience: calf-granary
-          server: https://granary.svc.inomo.tech
-      - name: Build
-        run: nix build --no-link .#legacyPackages.x86_64-linux.ephemeris.builds.rust-release-dependencies-x86_64-unknown-linux-musl
   comment-start:
     name: Report PR review start
     runs-on: calf-normal
@@ -54,46 +16,22 @@ jobs:
         uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: 'false'
-          sparse-checkout: |-
-            flake.nix
-            flake.lock
-          sparse-checkout-cone-mode: 'false'
       - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
         with:
           audience: calf-granary
           server: https://granary.svc.inomo.tech
-      - id: credential
-        name: Read the forge credential
-        run: |
-          credentials="$(mktemp)"
-          cat > "$credentials" <<'EPHEMERIS_CREDENTIALS'
-          {"baseline":{"host":"codeberg.org","sources":[{"value":{"secret":"GITHUB_TOKEN"}}]},"forge":{"host":"codeberg.org","sources":[{"forgejo_id_token":{"audience":{"variable":"NOMOBOT_EPHEMERIS_AUDIENCE"}}},{"value":{"environment":"FORGEJO_TOKEN"}},{"value":{"file":{"environment":"FORGEJO_TOKEN_FILE"}}}]},"github":{"host":"codeberg.org","sources":[{"value":{"secret":"RENOVATE_GITHUB_COM_TOKEN"}}]},"packages":{"host":"codeberg.org","sources":[{"forgejo_id_token":{"audience":{"variable":"NOMOBOT_EPHEMERIS_AUDIENCE"}}},{"value":{"environment":"FORGEJO_TOKEN"}},{"value":{"file":{"environment":"FORGEJO_TOKEN_FILE"}}}]},"renovate":{"host":"codeberg.org","sources":[{"value":{"secret":"RENOVATE_TOKEN"}}]}}
-          EPHEMERIS_CREDENTIALS
-          value="$(nix run --inputs-from . ephemeris#.cli.x86_64-linux -- credential --credentials "$credentials" read forge)"
-          echo "::add-mask::$value"
-          echo "value=$value" >> "$FORGEJO_OUTPUT"
-        env:
-          NOMOBOT_EPHEMERIS_AUDIENCE: ${{ vars.NOMOBOT_EPHEMERIS_AUDIENCE }}
       - name: Update pull request comment
-        uses: https://codeberg.org/inomotech/actions-comment-pull-request@e007c4a9d16daf06989ab390ba8c2d45632acb01
-        with:
-          GITHUB_TOKEN: ${{ steps.credential.outputs.value }}
-          comment_tag: pr-review
-          create_if_not_exists: 'false'
-          message: |-
-            # Review
-
-            Running for commit ${{ forge.sha }}.
+        run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- pull-request comment review-start --number '${{ forge.event.pull_request.number }}'
+        env:
+          EPHEMERIS_FORGEJO_AUDIENCE: ${{ vars.EPHEMERIS_FORGEJO_AUDIENCE }}
   gate:
     name: Gate
     runs-on: calf-normal
     needs:
       - comment-start
-      - build-rust-release-dependencies-aarch64-unknown-linux-musl
-      - build-rust-release-dependencies-x86_64-unknown-linux-musl
       - generated
-      - packages
+      - plan
       - repository
       - rust
       - rust-features
@@ -119,31 +57,24 @@ jobs:
                 ;;
             esac
           }
-          check_job build-rust-release-dependencies-aarch64-unknown-linux-musl '${{ needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result }}'
-          check_job build-rust-release-dependencies-x86_64-unknown-linux-musl '${{ needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result }}'
           check_job generated '${{ needs.generated.result }}'
-          check_job packages '${{ needs.packages.result }}'
+          check_job plan '${{ needs.plan.result }}'
           check_job repository '${{ needs.repository.result }}'
           check_job rust '${{ needs.rust.result }}'
           check_job rust-features '${{ needs.rust-features.result }}'
           check_job rust-tests '${{ needs.rust-tests.result }}'
           check_job typescript '${{ needs.typescript.result }}'
-          expect "repository checks failed" '${{ needs.repository.outputs.checks-outcome }}'
-          expect "plan failed or missing" '${{ needs.repository.outputs.plan-outcome }}'
+          expect "plan failed or missing" '${{ needs.plan.outputs.plan-outcome }}'
           exit "$status"
       - name: Check out repository
         if: ${{ always() }}
         uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: 'false'
-          sparse-checkout: |-
-            flake.nix
-            flake.lock
-          sparse-checkout-cone-mode: 'false'
         continue-on-error: true
       - name: Set up the build cache
         if: ${{ always() }}
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
         with:
           audience: calf-granary
           server: https://granary.svc.inomo.tech
@@ -156,57 +87,30 @@ jobs:
           path: .ephemeris/reports
           pattern: reports-*
         continue-on-error: true
-      - id: summary
-        name: Build summary
+      - name: Build summary
         if: ${{ always() }}
         run: |
-          summary="$(nix run --inputs-from . ephemeris#.cli.x86_64-linux -- report summary .ephemeris/reports)"
-          echo "$summary"
+          mkdir -p .ephemeris
+          nix run --inputs-from . ephemeris#.cli.x86_64-linux -- report summary .ephemeris/reports > .ephemeris/summary.md ||
+            echo 'The check reports are not available.' > .ephemeris/summary.md
+          cat .ephemeris/summary.md
           {
             echo '## Checks'
-            echo "$summary"
+            cat .ephemeris/summary.md
           } >> "$FORGEJO_STEP_SUMMARY"
-          {
-            echo 'markdown<<EOF'
-            echo '## Checks'
-            echo "$summary"
-            echo EOF
-          } >> "$FORGEJO_OUTPUT"
-        continue-on-error: true
-      - id: credential
-        name: Read the forge credential
-        if: ${{ always() }}
-        run: |
-          credentials="$(mktemp)"
-          cat > "$credentials" <<'EPHEMERIS_CREDENTIALS'
-          {"baseline":{"host":"codeberg.org","sources":[{"value":{"secret":"GITHUB_TOKEN"}}]},"forge":{"host":"codeberg.org","sources":[{"forgejo_id_token":{"audience":{"variable":"NOMOBOT_EPHEMERIS_AUDIENCE"}}},{"value":{"environment":"FORGEJO_TOKEN"}},{"value":{"file":{"environment":"FORGEJO_TOKEN_FILE"}}}]},"github":{"host":"codeberg.org","sources":[{"value":{"secret":"RENOVATE_GITHUB_COM_TOKEN"}}]},"packages":{"host":"codeberg.org","sources":[{"forgejo_id_token":{"audience":{"variable":"NOMOBOT_EPHEMERIS_AUDIENCE"}}},{"value":{"environment":"FORGEJO_TOKEN"}},{"value":{"file":{"environment":"FORGEJO_TOKEN_FILE"}}}]},"renovate":{"host":"codeberg.org","sources":[{"value":{"secret":"RENOVATE_TOKEN"}}]}}
-          EPHEMERIS_CREDENTIALS
-          value="$(nix run --inputs-from . ephemeris#.cli.x86_64-linux -- credential --credentials "$credentials" read forge)"
-          echo "::add-mask::$value"
-          echo "value=$value" >> "$FORGEJO_OUTPUT"
-        env:
-          NOMOBOT_EPHEMERIS_AUDIENCE: ${{ vars.NOMOBOT_EPHEMERIS_AUDIENCE }}
         continue-on-error: true
       - name: Update pull request comment
         if: ${{ always() }}
-        uses: https://codeberg.org/inomotech/actions-comment-pull-request@e007c4a9d16daf06989ab390ba8c2d45632acb01
-        with:
-          GITHUB_TOKEN: ${{ steps.credential.outputs.value }}
-          comment_tag: pr-review
-          create_if_not_exists: 'true'
-          message: |-
-            # Review
-
-            Completed for commit ${{ forge.sha }}.
-
-            ${{ steps.summary.outputs.markdown }}
+        run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- pull-request comment review-done --number '${{ forge.event.pull_request.number }}'
+        env:
+          EPHEMERIS_FORGEJO_AUDIENCE: ${{ vars.EPHEMERIS_FORGEJO_AUDIENCE }}
         continue-on-error: true
   generated:
     name: generated
     runs-on: calf-normal
     needs:
-      - repository
-    if: ${{ !cancelled() && needs.repository.outputs.generated == 'true' }}
+      - plan
+    if: ${{ !cancelled() && needs.plan.outputs.generated == 'true' }}
     enable-openid-connect: true
     steps:
       - name: Check out repository
@@ -215,14 +119,14 @@ jobs:
           fetch-depth: '0'
           persist-credentials: 'false'
       - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
         with:
           audience: calf-granary
           server: https://granary.svc.inomo.tech
       - name: Run generated checks
         run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- check --ci run --group generated
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
       - name: Upload reports
         if: ${{ always() }}
         uses: https://code.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245
@@ -230,47 +134,13 @@ jobs:
           include-hidden-files: 'true'
           name: reports-generated
           path: .ephemeris/reports
-  packages:
-    name: packages
-    runs-on: calf-normal
-    needs:
-      - repository
-      - build-rust-release-dependencies-aarch64-unknown-linux-musl
-      - build-rust-release-dependencies-x86_64-unknown-linux-musl
-    if: ${{ !cancelled() && needs.repository.outputs.packages == 'true' && (needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result == 'success' || needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result == 'skipped') && (needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result == 'success' || needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result == 'skipped') }}
-    enable-openid-connect: true
-    steps:
-      - name: Check out repository
-        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: '0'
-          persist-credentials: 'false'
-      - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
-        with:
-          audience: calf-granary
-          server: https://granary.svc.inomo.tech
-      - name: Run packages checks
-        run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- check --ci run --group packages
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload reports
-        if: ${{ always() }}
-        uses: https://code.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245
-        with:
-          include-hidden-files: 'true'
-          name: reports-packages
-          path: .ephemeris/reports
-  repository:
-    name: repository
+  plan:
+    name: plan
     runs-on: calf-normal
     outputs:
-      build-rust-release-dependencies-aarch64-unknown-linux-musl: ${{ steps.plan.outputs.build-rust-release-dependencies-aarch64-unknown-linux-musl }}
-      build-rust-release-dependencies-x86_64-unknown-linux-musl: ${{ steps.plan.outputs.build-rust-release-dependencies-x86_64-unknown-linux-musl }}
-      checks-outcome: ${{ steps.repository-checks.outcome }}
       generated: ${{ steps.plan.outputs.generated }}
-      packages: ${{ steps.plan.outputs.packages }}
       plan-outcome: ${{ steps.plan.outcome }}
+      repository: ${{ steps.plan.outputs.repository }}
       rust: ${{ steps.plan.outputs.rust }}
       rust-features: ${{ steps.plan.outputs.rust-features }}
       rust-tests: ${{ steps.plan.outputs.rust-tests }}
@@ -283,7 +153,7 @@ jobs:
           fetch-depth: '0'
           persist-credentials: 'false'
       - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
         with:
           audience: calf-granary
           server: https://granary.svc.inomo.tech
@@ -291,14 +161,38 @@ jobs:
         name: Plan jobs
         run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- check --ci plan
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
         continue-on-error: true
-      - id: repository-checks
-        name: Run repository checks
+      - name: Upload reports
+        if: ${{ always() }}
+        uses: https://code.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245
+        with:
+          if-no-files-found: ignore
+          include-hidden-files: 'true'
+          name: reports-plan
+          path: .ephemeris/reports
+  repository:
+    name: repository
+    runs-on: calf-normal
+    needs:
+      - plan
+    if: ${{ !cancelled() && needs.plan.outputs.repository == 'true' }}
+    enable-openid-connect: true
+    steps:
+      - name: Check out repository
+        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: '0'
+          persist-credentials: 'false'
+      - name: Set up the build cache
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
+        with:
+          audience: calf-granary
+          server: https://granary.svc.inomo.tech
+      - name: Run repository checks
         run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- check --ci run --group repository
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        continue-on-error: true
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
       - name: Upload reports
         if: ${{ always() }}
         uses: https://code.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245
@@ -310,10 +204,8 @@ jobs:
     name: rust
     runs-on: calf-normal
     needs:
-      - repository
-      - build-rust-release-dependencies-aarch64-unknown-linux-musl
-      - build-rust-release-dependencies-x86_64-unknown-linux-musl
-    if: ${{ !cancelled() && needs.repository.outputs.rust == 'true' && (needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result == 'success' || needs.build-rust-release-dependencies-aarch64-unknown-linux-musl.result == 'skipped') && (needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result == 'success' || needs.build-rust-release-dependencies-x86_64-unknown-linux-musl.result == 'skipped') }}
+      - plan
+    if: ${{ !cancelled() && needs.plan.outputs.rust == 'true' }}
     enable-openid-connect: true
     steps:
       - name: Check out repository
@@ -322,14 +214,14 @@ jobs:
           fetch-depth: '0'
           persist-credentials: 'false'
       - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
         with:
           audience: calf-granary
           server: https://granary.svc.inomo.tech
       - name: Run rust checks
         run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- check --ci run --group rust
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
       - name: Upload reports
         if: ${{ always() }}
         uses: https://code.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245
@@ -341,8 +233,8 @@ jobs:
     name: rust-features
     runs-on: calf-normal
     needs:
-      - repository
-    if: ${{ !cancelled() && needs.repository.outputs.rust-features == 'true' }}
+      - plan
+    if: ${{ !cancelled() && needs.plan.outputs.rust-features == 'true' }}
     enable-openid-connect: true
     steps:
       - name: Check out repository
@@ -351,14 +243,14 @@ jobs:
           fetch-depth: '0'
           persist-credentials: 'false'
       - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
         with:
           audience: calf-granary
           server: https://granary.svc.inomo.tech
       - name: Run rust-features checks
         run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- check --ci run --group rust-features
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
       - name: Upload reports
         if: ${{ always() }}
         uses: https://code.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245
@@ -370,8 +262,8 @@ jobs:
     name: rust-tests
     runs-on: calf-normal
     needs:
-      - repository
-    if: ${{ !cancelled() && needs.repository.outputs.rust-tests == 'true' }}
+      - plan
+    if: ${{ !cancelled() && needs.plan.outputs.rust-tests == 'true' }}
     enable-openid-connect: true
     steps:
       - name: Check out repository
@@ -380,14 +272,14 @@ jobs:
           fetch-depth: '0'
           persist-credentials: 'false'
       - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
         with:
           audience: calf-granary
           server: https://granary.svc.inomo.tech
       - name: Run rust-tests checks
         run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- check --ci run --group rust-tests
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
       - name: Upload reports
         if: ${{ always() }}
         uses: https://code.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245
@@ -399,8 +291,8 @@ jobs:
     name: typescript
     runs-on: calf-normal
     needs:
-      - repository
-    if: ${{ !cancelled() && needs.repository.outputs.typescript == 'true' }}
+      - plan
+    if: ${{ !cancelled() && needs.plan.outputs.typescript == 'true' }}
     enable-openid-connect: true
     steps:
       - name: Check out repository
@@ -409,14 +301,14 @@ jobs:
           fetch-depth: '0'
           persist-credentials: 'false'
       - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
         with:
           audience: calf-granary
           server: https://granary.svc.inomo.tech
       - name: Run typescript checks
         run: nix run --inputs-from . ephemeris#.cli.x86_64-linux -- check --ci run --group typescript
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
       - name: Upload reports
         if: ${{ always() }}
         uses: https://code.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245

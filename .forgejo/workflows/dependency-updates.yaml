@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: 'false'
       - name: Set up the build cache
-        uses: https://codeberg.org/inomotech/calf-granary@00b6480970be79a92f63749460eb05a416d9a8b5
+        uses: https://codeberg.org/inomotech/calf-granary@8842ae3f2c528e6fec65bd2d52fb258e4b0f2389
         with:
           audience: calf-granary
           server: https://granary.svc.inomo.tech
@@ -31,17 +31,18 @@ jobs:
           key: renovate
           path: .renovate-cache/
       - name: Run Renovate
-        run: nix run .#ephemeris-renovate
+        run: nix run .#ephemeris.renovate
         env:
+          EPHEMERIS_FORGEJO_AUDIENCE: ${{ vars.EPHEMERIS_FORGEJO_AUDIENCE }}
+          EPHEMERIS_GITHUB_APP_ID: ${{ vars.EPHEMERIS_GITHUB_APP_ID }}
+          EPHEMERIS_GITHUB_APP_PRIVATE_KEY: ${{ secrets.EPHEMERIS_GITHUB_APP_PRIVATE_KEY }}
           LOG_LEVEL: info
-          RENOVATE_ALLOWED_COMMANDS: '["^nix run \\.#ephemeris -- files apply$","^nix run \\.#ephemeris-generate$"]'
+          RENOVATE_ALLOWED_COMMANDS: '["^nix run \\.#ephemeris -- files apply$","^nix run \\.#ephemeris\\.generate$"]'
           RENOVATE_CACHE_DIR: .renovate-cache/
           RENOVATE_CONFIG: '{"allowCustomCrateGitRegistries":true,"configFileNames":[".forgejo/renovate.json5"],"onboarding":false}'
-          RENOVATE_GITHUB_COM_TOKEN: ${{ secrets.RENOVATE_GITHUB_COM_TOKEN }}
           RENOVATE_PLATFORM: forgejo
           RENOVATE_REPOSITORY_CACHE: enabled
           RENOVATE_REPOSITORY_CACHE_TYPE: local
-          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
       - name: Save Renovate cache
         if: ${{ !cancelled() }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

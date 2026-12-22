@@ -1,7 +1,8 @@
 //! End-to-end tests against Postgres and S3-compatible object storage.
 //!
-//! The tests are ignored by default. Start the stack with `ephemeris-up`,
-//! then run `cargo nextest run --run-ignored only` in the dev shell.
+//! The tests are ignored by default. Start the stack with
+//! `nix run .#ephemeris.up`, then run `cargo nextest run --run-ignored only` in
+//! the dev shell.
 
 #[cfg(test)]
 mod action;

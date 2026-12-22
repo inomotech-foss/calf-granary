@@ -8,16 +8,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796577943,
-        "narHash": "sha256-ghKjkkPMD9tEMDfF31PtNi4N2FkMFXPhNRnC5bJ2k+M=",
+        "lastModified": 1797382402,
+        "narHash": "sha256-YfJ85pz0Y2apbYfpd7tBECm8HkiOq33IRYCrHEryCPg=",
         "owner": "inomotech-foss",
         "repo": "cornucopia",
-        "rev": "188d3ff5f9bf60a0799dd56f3ccd993dc5954b29",
+        "rev": "d91387eb51307fd78d2d24281e32f70775928e47",
         "type": "github"
       },
       "original": {
         "owner": "inomotech-foss",
-        "ref": "feat/shared-runtime-crate",
+        "ref": "inomo",
         "repo": "cornucopia",
         "type": "github"
       }
@@ -48,17 +48,17 @@
         "vale-ai-tells": "vale-ai-tells"
       },
       "locked": {
-        "lastModified": 1796649461,
-        "narHash": "sha256-mHqAmj6jOI8+ejV2V2Xnygg/1SpKGPvagQKdcJ6b+/A=",
+        "lastModified": 1797872454,
+        "narHash": "sha256-Mt4+qFw+0BrAe+78qIpR62Ysy/KJhrIZ8xIg9jVG5SA=",
         "ref": "refs/heads/main",
-        "rev": "d4013f18b07f2612e95493f99b200f77bcc3cf13",
-        "revCount": 2026,
+        "rev": "0c4042c87298fe371d420dbcc41845a56e7e8837",
+        "revCount": 2059,
         "type": "git",
-        "url": "https://codeberg.org/inomotech/ephemeris"
+        "url": "https://git.inomo.app/inonix/ephemeris"
       },
       "original": {
         "type": "git",
-        "url": "https://codeberg.org/inomotech/ephemeris"
+        "url": "https://git.inomo.app/inonix/ephemeris"
       }
     },
     "flake-parts": {

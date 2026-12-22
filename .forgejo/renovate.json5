@@ -40,7 +40,7 @@
       description: "Regenerate npm-lock after npm updates",
       matchManagers: ["npm"],
       postUpgradeTasks: {
-        commands: ["nix run .#ephemeris-generate"],
+        commands: ["nix run .#ephemeris.generate"],
         executionMode: "update",
         fileFilters: ["package.json", "package-lock.json"],
       },
@@ -53,7 +53,7 @@
       postUpgradeTasks: {
         commands: [
           "nix run .#ephemeris -- files apply",
-          "nix run .#ephemeris-generate",
+          "nix run .#ephemeris.generate",
         ],
         executionMode: "update",
         fileFilters: ["**/*"],
@@ -65,7 +65,7 @@
       postUpgradeTasks: {
         commands: [
           "nix run .#ephemeris -- files apply",
-          "nix run .#ephemeris-generate",
+          "nix run .#ephemeris.generate",
         ],
         executionMode: "branch",
         fileFilters: ["**/*"],
@@ -78,7 +78,7 @@
       postUpgradeTasks: {
         commands: [
           "nix run .#ephemeris -- files apply",
-          "nix run .#ephemeris-generate",
+          "nix run .#ephemeris.generate",
         ],
         executionMode: "update",
         fileFilters: ["**/*"],

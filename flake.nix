@@ -1,7 +1,7 @@
 {
   description = "Build caches for CI runners";
 
-  inputs.ephemeris.url = "git+https://codeberg.org/inomotech/ephemeris";
+  inputs.ephemeris.url = "git+https://git.inomo.app/inonix/ephemeris";
 
   outputs =
     inputs@{ ephemeris, ... }:

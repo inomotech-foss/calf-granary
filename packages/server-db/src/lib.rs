@@ -18,7 +18,9 @@ mod utils;
 pub use array_iterator::ArrayIterator;
 #[cfg(feature = "deadpool")]
 pub use deadpool_postgres;
-pub use domain::{Domain, DomainArray};
+pub use domain::{
+    AsBase, Domain, DomainArray, FromBase, IntoBase, NullableAsBase, NullableIntoBase,
+};
 #[cfg(not(feature = "deadpool"))]
 pub use postgres;
 #[cfg(not(feature = "deadpool"))]

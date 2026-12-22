@@ -3,3 +3,7 @@
 [registries.codeberg-inomotech]
 # Managed by Ephemeris. Set ephemeris.rust.cargo.registries.
 index = "sparse+https://codeberg.org/api/packages/inomotech/cargo/"
+
+[registries.reef]
+# Managed by Ephemeris. Set ephemeris.rust.cargo.registries.
+index = "sparse+https://git.inomo.app/api/packages/reef/cargo/"
