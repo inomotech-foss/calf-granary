@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-27
+
+### Changed
+
+- Update calf-granary-client to 0.5.1
+
+### Other
+
+- move the repository to git.inomo.app/infra (#1)
+
 ## [0.1.4] - 2026-12-20
 
 ### Changed
