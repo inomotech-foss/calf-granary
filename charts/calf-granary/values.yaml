@@ -1,5 +1,5 @@
 image:
-  repository: codeberg.org/inomotech/calf-granary-server
+  repository: git.inomo.app/infra/calf-granary-server
   tag: ""
   pullPolicy: IfNotPresent
 config: |

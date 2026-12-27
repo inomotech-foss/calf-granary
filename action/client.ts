@@ -15,8 +15,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import pinned from "./client.json" with { type: "json" };
 import { describe, info } from "./runner.ts";
 
-const releases =
-  "https://codeberg.org/inomotech/calf-granary/releases/download";
+const releases = "https://git.inomo.app/infra/calf-granary/releases/download";
 
 /** The client target for a Node platform and architecture, if there is one. */
 export function clientTarget(

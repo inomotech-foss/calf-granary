@@ -15,13 +15,11 @@ in
     };
     repository = {
       remote = {
-        host = "codeberg.org";
+        host = "git.inomo.app";
+        owner = "infra";
         name = "calf-granary";
       };
-      forgejo.branchRules.rules.main = {
-        push = "whitelist";
-        pushWhitelistUsernames = [ "scootermon" ];
-      };
+      forgejo.private = false;
     };
     commitMessage.conventional.allowScopes = false;
     rust = {

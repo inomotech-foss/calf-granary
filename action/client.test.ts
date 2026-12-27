@@ -48,7 +48,7 @@ test("clients exist for Linux on x64 and arm64", () => {
 test("asset URLs point at the client release", () => {
   assert.equal(
     assetUrl("x86_64-unknown-linux-musl", "1.2.3"),
-    "https://codeberg.org/inomotech/calf-granary/releases/download/client-v1.2.3/calf-granary-client-x86_64-unknown-linux-musl",
+    "https://git.inomo.app/infra/calf-granary/releases/download/client-v1.2.3/calf-granary-client-x86_64-unknown-linux-musl",
   );
 });
 
